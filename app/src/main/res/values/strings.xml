@@ -49,4 +49,5 @@
     <string name="return_to_finish">Return to Joyride to finish signing in. You can close this tab.</string>
     <string name="login_cancelled">Sign-in didn’t complete. Return to Joyride to try again.</string>
     <string name="pill_timeout">Max session length hit</string>
+    <string name="menu_models">模型配置 (DeepSeek / 自定义)</string>
 </resources>

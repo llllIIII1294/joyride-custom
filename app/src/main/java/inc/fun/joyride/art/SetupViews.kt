@@ -359,13 +359,31 @@ internal class SetupView(
         }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
     }
 
-    fun show(title: String, body: CharSequence, button: String, canSkip: Boolean = false, busy: Boolean = false) {
+    fun show(
+        title: String,
+        body: CharSequence,
+        button: String,
+        canSkip: Boolean = false,
+        busy: Boolean = false,
+        secondaryLabel: String? = null,
+        secondaryAction: (() -> Unit)? = null,
+    ) {
         heading.text = title
         detail.text = body
         action.text = button
         action.isEnabled = !busy
         action.alpha = if (busy) .6f else 1f
-        later.visibility = if (canSkip) VISIBLE else GONE
+        if (secondaryLabel != null) {
+            later.text = secondaryLabel
+            if (secondaryAction != null) later.setOnClickListener { secondaryAction() }
+            later.visibility = VISIBLE
+            later.isEnabled = !busy
+            later.alpha = if (busy) .6f else 1f
+        } else {
+            later.visibility = if (canSkip) VISIBLE else GONE
+            later.isEnabled = true
+            later.alpha = 1f
+        }
     }
 }
 
@@ -440,13 +458,103 @@ private class AccessArt(context: Context) : View(context) {
     }
 }
 
-internal class HomeView(context: Context, start: () -> Unit, options: (View) -> Unit, discord: () -> Unit) :
-    FrameLayout(context) {
+internal class HomeView(
+    context: Context,
+    start: () -> Unit,
+    options: (View) -> Unit,
+    discord: () -> Unit,
+    onModelClick: () -> Unit = {},
+    private val onRunText: (String) -> Unit = {},
+    private val onVoiceClick: () -> Unit = {},
+) : FrameLayout(context) {
     private val art = context.illustration(SkyView.Scene.HOME)
     private val control = FrameLayout(context)
     private var access: SkydiveAccessView? = null
     private val footer = LinearLayout(context)
     private val status = context.label("").apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }
+    private val modelBadge = TextView(context).apply {
+        textSize = 13f
+        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+        setTextColor(ink)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(context.dp(14), context.dp(9), context.dp(14), context.dp(9))
+        background = GradientDrawable().apply {
+            cornerRadius = context.dp(100).toFloat()
+            setColor(0xff16161c.toInt())
+            setStroke(1, 0xff2c2c38.toInt())
+        }
+        visibility = GONE
+        setOnClickListener { onModelClick() }
+    }
+    private val taskInput = EditText(context).apply {
+        hint = "输入任务，或点麦克风说话…"
+        setTextColor(Color.WHITE)
+        setHintTextColor(0xff7d7d88.toInt())
+        textSize = 15f
+        maxLines = 3
+        background = null
+        imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        setPadding(context.dp(12), context.dp(10), context.dp(8), context.dp(10))
+        setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND) {
+                val cmd = text.toString().trim()
+                if (cmd.isNotEmpty()) onRunText(cmd)
+                true
+            } else false
+        }
+    }
+    private val voiceButton = Button(context).apply {
+        text = "语音"
+        isAllCaps = false
+        textSize = 13f
+        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+        setTextColor(ink)
+        minWidth = 0
+        minimumWidth = 0
+        stateListAnimator = null
+        setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(8))
+        background = GradientDrawable().apply {
+            cornerRadius = context.dp(100).toFloat()
+            setColor(0xff252530.toInt())
+        }
+        setOnClickListener { onVoiceClick() }
+    }
+    private val sendButton = Button(context).apply {
+        text = "执行"
+        isAllCaps = false
+        textSize = 13f
+        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+        setTextColor(Color.BLACK)
+        minWidth = 0
+        minimumWidth = 0
+        stateListAnimator = null
+        setPadding(context.dp(14), context.dp(8), context.dp(14), context.dp(8))
+        background = GradientDrawable().apply {
+            cornerRadius = context.dp(100).toFloat()
+            setColor(Color.WHITE)
+        }
+        setOnClickListener {
+            val cmd = taskInput.text.toString().trim()
+            if (cmd.isNotEmpty()) onRunText(cmd) else onVoiceClick()
+        }
+    }
+    private val composer = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(context.dp(6), context.dp(6), context.dp(8), context.dp(6))
+        background = GradientDrawable().apply {
+            cornerRadius = context.dp(20).toFloat()
+            setColor(0xff16161c.toInt())
+            setStroke(1, 0xff2b2b36.toInt())
+        }
+        addView(taskInput, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(voiceButton, LinearLayout.LayoutParams(WRAP_CONTENT, context.dp(38)).apply { marginEnd = context.dp(6) })
+        addView(sendButton, LinearLayout.LayoutParams(WRAP_CONTENT, context.dp(38)))
+        visibility = GONE
+    }
     private val menu = ImageButton(context).apply {
         setImageResource(R.drawable.more)
         setBackgroundResource(R.drawable.more_background)
@@ -486,6 +594,11 @@ internal class HomeView(context: Context, start: () -> Unit, options: (View) -> 
 
     init {
         val size = context.dp(204)
+        addView(modelBadge, LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+            topMargin = context.dp(12)
+            marginStart = context.dp(16)
+            marginEnd = context.dp(72)
+        })
         addView(menu, LayoutParams(context.dp(48), context.dp(48), Gravity.TOP or Gravity.END).apply {
             topMargin = context.dp(8)
             marginEnd = context.dp(14)
@@ -495,6 +608,10 @@ internal class HomeView(context: Context, start: () -> Unit, options: (View) -> 
         addView(control, LayoutParams(size, size, Gravity.CENTER))
         status.setPadding(context.dp(20), 0, context.dp(20), 0)
         addView(status, MATCH_PARENT, WRAP_CONTENT)
+        addView(composer, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            marginStart = context.dp(20)
+            marginEnd = context.dp(20)
+        })
         footer.apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -515,11 +632,36 @@ internal class HomeView(context: Context, start: () -> Unit, options: (View) -> 
         addView(footer, LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
     }
 
-    // Keep the button centered unless the footer or a multi-line error would overlap it.
+    fun taskText(): String = taskInput.text.toString().trim()
+
+    fun setTaskText(value: String) {
+        taskInput.setText(value)
+        taskInput.setSelection(value.length)
+    }
+
+    fun showCustomControls(
+        showBadge: Boolean,
+        modelSummary: String,
+        showComposer: Boolean,
+        listening: Boolean,
+    ) {
+        modelBadge.visibility = if (showBadge) VISIBLE else GONE
+        if (showBadge) modelBadge.text = "● $modelSummary ›"
+        composer.visibility = if (showComposer) VISIBLE else GONE
+        voiceButton.text = if (listening) "停止" else "语音"
+        voiceButton.setTextColor(if (listening) Color.WHITE else ink)
+        voiceButton.background = GradientDrawable().apply {
+            cornerRadius = context.dp(100).toFloat()
+            setColor(if (listening) 0xff459dff.toInt() else 0xff252530.toInt())
+        }
+    }
+
+    // Keep the button centered unless the footer, composer, or a multi-line error would overlap it.
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         super.onMeasure(widthSpec, heightSpec)
+        val composerHeight = if (composer.visibility == VISIBLE) composer.measuredHeight + context.dp(20) else 0
         val required = (access?.measuredHeight ?: control.measuredHeight) +
-            (if (access == null) status.measuredHeight else 0) + footer.measuredHeight + context.dp(96)
+            (if (access == null) status.measuredHeight + composerHeight else 0) + footer.measuredHeight + context.dp(96)
         if (measuredHeight < required) super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(required, MeasureSpec.EXACTLY))
     }
 
@@ -532,14 +674,20 @@ internal class HomeView(context: Context, start: () -> Unit, options: (View) -> 
             it.offsetTopAndBottom(top - it.top)
             return
         }
-        val room = footer.top - status.measuredHeight - context.dp(32)
+        val composerReserve = if (composer.visibility == VISIBLE) composer.measuredHeight + context.dp(18) else 0
+        val room = footer.top - composerReserve - status.measuredHeight - context.dp(32)
         control.offsetTopAndBottom(minOf(0, room - control.bottom))
         status.offsetTopAndBottom(control.bottom + context.dp(16) - status.top)
+        if (composer.visibility == VISIBLE) {
+            val composerTop = footer.top - composer.measuredHeight - context.dp(10)
+            composer.offsetTopAndBottom(composerTop - composer.top)
+        }
     }
 
     fun showAccount(signing: Boolean, finishing: Boolean, canResume: Boolean, error: String?, switch: () -> Unit) {
         control.visibility = GONE
         status.visibility = GONE
+        composer.visibility = GONE
         menu.visibility = if (signing) INVISIBLE else VISIBLE
         val panel = access ?: SkydiveAccessView(context, switch).also {
             access = it

@@ -11,6 +11,7 @@ import android.util.Log
 import android.view.WindowManager
 import android.widget.Toast
 import inc.`fun`.joyride.MainActivity
+import inc.`fun`.joyride.ModelConfigStore
 import inc.`fun`.joyride.R
 import inc.`fun`.joyride.StartWidget
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,8 @@ import org.json.JSONObject
 
 class SkydiveForeground : android.app.Service() {
     companion object {
+        const val EXTRA_CUSTOM_MODE = "custom_mode"
+        const val EXTRA_TASK = "task"
         private val current = MutableStateFlow<SkydiveForeground?>(null)
         val session = current.asStateFlow()
         val active get() = current.value
@@ -35,6 +38,7 @@ class SkydiveForeground : android.app.Service() {
     private var controls: SkydiveOverlays? = null
     private var gesture: SkydiveGesture? = null
     private var peer: SkydivePeer? = null
+    private var customAgent: CustomAgentRunner? = null
     private var microphone: SessionMicrophone? = null
     internal val muted get() = microphone?.muted
     private var target: SkydiveWindows.Target? = null
@@ -55,21 +59,36 @@ class SkydiveForeground : android.app.Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") { end(); stopSelf(); return START_NOT_STICKY }
         if (active != null) return START_NOT_STICKY
+        val customMode = intent?.getBooleanExtra(EXTRA_CUSTOM_MODE, false) == true
         val projection = intent?.getParcelableExtra("projection", Intent::class.java)
-        val task = intent?.getStringExtra("task")
+        val task = intent?.getStringExtra(EXTRA_TASK)
         val access = SkydiveWindows.instance
-        if (access == null || task == null || projection == null) { stopSelf(); return START_NOT_STICKY }
+        if (access == null || task == null || (!customMode && projection == null)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val customChannel = if (customMode) ModelConfigStore(this).load().effectiveCustomChannel() else null
+        if (customMode && (customChannel == null || task.isBlank())) {
+            MainActivity.update("请先配置模型并输入任务")
+            stopSelf()
+            return START_NOT_STICKY
+        }
         ax = access
         ax.dismissEndAlert()
         val manager = getSystemService(NotificationManager::class.java)!!
         manager.createNotificationChannel(NotificationChannel("session", getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
         val note = Notification.Builder(this, "session").setSmallIcon(R.drawable.notification_cursor)
-            .setContentTitle(getString(R.string.session_active)).setContentText("Tap to stop sharing and control")
+            .setContentTitle(getString(R.string.session_active)).setContentText("点击停止操控")
             .setContentIntent(stop).setOngoing(true).build()
-        val audio = if (task.isEmpty()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or audio)
-        microphone = if (task.isEmpty()) SessionMicrophone(
+        val fgsType = if (customMode) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else {
+            val audio = if (task.isEmpty()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or audio
+        }
+        startForeground(1, note, fgsType)
+        microphone = if (!customMode && task.isEmpty()) SessionMicrophone(
             record = { enabled, applied -> peer?.setRecording(enabled, applied) },
             status = { if (active === this) MainActivity.update(getString(it)) }
         ) else null
@@ -79,11 +98,23 @@ class SkydiveForeground : android.app.Service() {
             screen = ax.getSystemService(WindowManager::class.java)!!.maximumWindowMetrics.bounds
             controls = SkydiveOverlays(ax, timing.getJSONObject("overlay").getLong("announcementMs"))
             gesture = SkydiveGesture(ax, screen, controls!!, timing.getJSONObject("input").getLong("skydiveHoldMs"))
-            MainActivity.update(getString(R.string.connecting))
+            MainActivity.update(if (customMode) "${customChannel!!.name} 执行中…" else getString(R.string.connecting))
             StartWidget.refresh(this)
             check(ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
-            peer = SkydivePeer(this, task, projection, captureSize()).also { it.start() }
-            main.postDelayed(deadline, handshake.toLong())
+            if (customMode) {
+                customAgent = CustomAgentRunner(
+                    owner = this,
+                    ax = ax,
+                    screen = screen,
+                    controls = controls!!,
+                    gesture = gesture!!,
+                    channel = customChannel!!,
+                    task = task.trim(),
+                ).also { it.start() }
+            } else {
+                peer = SkydivePeer(this, task, projection!!, captureSize()).also { it.start() }
+                main.postDelayed(deadline, handshake.toLong())
+            }
             main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) },
                 transport.getLong("skydiveCallMs"))
         } catch (_: Exception) { end("Could not start screen sharing. Check app control and try again.") }
@@ -112,6 +143,7 @@ class SkydiveForeground : android.app.Service() {
 
     fun observe() {
         if (active !== this) return
+        customAgent?.onUiEvent()
         val bounds = ax.getSystemService(WindowManager::class.java)!!.maximumWindowMetrics.bounds
         val resized = bounds != screen
         val next = runCatching { ax.target() }.getOrNull()
@@ -186,7 +218,12 @@ class SkydiveForeground : android.app.Service() {
         } catch (_: Exception) { done(false) }
     }
 
-    fun end(reason: String? = null, timedOut: Boolean = false, accessDenied: Boolean = false) {
+    fun end(
+        reason: String? = null,
+        timedOut: Boolean = false,
+        accessDenied: Boolean = false,
+        customCompleted: Boolean = false,
+    ) {
         if (active !== this) return
         current.value = null
         ax.clearBinding()
@@ -195,6 +232,8 @@ class SkydiveForeground : android.app.Service() {
         gesture?.cancel()
         unregisterReceiver(locked)
         peer?.close()
+        customAgent?.close()
+        customAgent = null
         val pillShown = try {
             timedOut && reason != null && controls?.showEndPill(reason) == true
         } catch (e: RuntimeException) {
@@ -203,7 +242,7 @@ class SkydiveForeground : android.app.Service() {
         }
         if (!pillShown) controls?.close()
         StartWidget.refresh(this)
-        if (reason == null && count > 0) StartWidget.sessionCompleted(this)
+        if ((reason == null && count > 0) || customCompleted) StartWidget.sessionCompleted(this)
         if (accessDenied) {
             MainActivity.skydiveDenied()
             // We sent the user home for startup. Don't interrupt another app
