@@ -10,6 +10,7 @@ import android.os.*
 import android.util.Log
 import android.view.WindowManager
 import android.widget.Toast
+import inc.`fun`.joyride.ApiFormat
 import inc.`fun`.joyride.MainActivity
 import inc.`fun`.joyride.ModelConfigStore
 import inc.`fun`.joyride.R
@@ -21,6 +22,7 @@ import org.json.JSONObject
 class SkydiveForeground : android.app.Service() {
     companion object {
         const val EXTRA_CUSTOM_MODE = "custom_mode"
+        const val EXTRA_LIVE_MODE = "live_mode"
         const val EXTRA_TASK = "task"
         private val current = MutableStateFlow<SkydiveForeground?>(null)
         val session = current.asStateFlow()
@@ -39,6 +41,7 @@ class SkydiveForeground : android.app.Service() {
     private var gesture: SkydiveGesture? = null
     private var peer: SkydivePeer? = null
     private var customAgent: CustomAgentRunner? = null
+    private var liveRunner: LiveSessionRunner? = null
     private var microphone: SessionMicrophone? = null
     internal val muted get() = microphone?.muted
     private var target: SkydiveWindows.Target? = null
@@ -60,18 +63,31 @@ class SkydiveForeground : android.app.Service() {
         if (intent?.action == "stop") { end(); stopSelf(); return START_NOT_STICKY }
         if (active != null) return START_NOT_STICKY
         val customMode = intent?.getBooleanExtra(EXTRA_CUSTOM_MODE, false) == true
+        val liveMode = intent?.getBooleanExtra(EXTRA_LIVE_MODE, false) == true
         val projection = intent?.getParcelableExtra("projection", Intent::class.java)
         val task = intent?.getStringExtra(EXTRA_TASK)
         val access = SkydiveWindows.instance
-        if (access == null || task == null || (!customMode && projection == null)) {
+        if (access == null || task == null || (!customMode && !liveMode && projection == null)) {
             stopSelf()
             return START_NOT_STICKY
         }
-        val customChannel = if (customMode) ModelConfigStore(this).load().effectiveCustomChannel() else null
+        val customChannel = if (customMode || liveMode) ModelConfigStore(this).load().effectiveCustomChannel() else null
         if (customMode && (customChannel == null || task.isBlank())) {
             MainActivity.update("请先配置模型并输入任务")
             stopSelf()
             return START_NOT_STICKY
+        }
+        if (liveMode) {
+            if (customChannel == null || !customChannel.isLiveStream()) {
+                MainActivity.update("请先配置实时音视频模型渠道")
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            if (customChannel.apiFormat.needsScreenProjection() && projection == null) {
+                MainActivity.update("需要屏幕共享权限才能启动 WebRTC 实时视频流")
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
         ax = access
         ax.dismissEndAlert()
@@ -81,17 +97,33 @@ class SkydiveForeground : android.app.Service() {
         val note = Notification.Builder(this, "session").setSmallIcon(R.drawable.notification_cursor)
             .setContentTitle(getString(R.string.session_active)).setContentText("点击停止操控")
             .setContentIntent(stop).setOngoing(true).build()
-        val fgsType = if (customMode) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        } else {
-            val audio = if (task.isEmpty()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or audio
+        val fgsType = when {
+            liveMode && customChannel!!.apiFormat.needsScreenProjection() ->
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            liveMode ->
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            customMode ->
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            else -> {
+                val audio = if (task.isEmpty()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or audio
+            }
         }
         startForeground(1, note, fgsType)
-        microphone = if (!customMode && task.isEmpty()) SessionMicrophone(
-            record = { enabled, applied -> peer?.setRecording(enabled, applied) },
-            status = { if (active === this) MainActivity.update(getString(it)) }
-        ) else null
+        microphone = when {
+            liveMode -> SessionMicrophone(
+                record = { enabled, applied ->
+                    liveRunner?.setMuted(!enabled)
+                    main.post { applied() }
+                },
+                status = { if (active === this) MainActivity.update(getString(it)) }
+            )
+            !customMode && task.isEmpty() -> SessionMicrophone(
+                record = { enabled, applied -> peer?.setRecording(enabled, applied) },
+                status = { if (active === this) MainActivity.update(getString(it)) }
+            )
+            else -> null
+        }
         current.value = this
         registerReceiver(locked, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
         try {
@@ -99,25 +131,70 @@ class SkydiveForeground : android.app.Service() {
             controls = SkydiveOverlays(
                 ax = ax,
                 announcementMs = timing.getJSONObject("overlay").getLong("announcementMs"),
-                onStop = if (customMode) ({ end("已手动停止", timedOut = true) }) else null,
+                onStop = if (customMode || liveMode) ({ end("已手动停止", timedOut = true) }) else null,
             )
             gesture = SkydiveGesture(ax, screen, controls!!, timing.getJSONObject("input").getLong("skydiveHoldMs"))
-            MainActivity.update(if (customMode) "${customChannel!!.name} 执行中…" else getString(R.string.connecting))
+            MainActivity.update(
+                when {
+                    liveMode -> "${customChannel!!.name} 实时连接中…"
+                    customMode -> "${customChannel!!.name} 执行中…"
+                    else -> getString(R.string.connecting)
+                }
+            )
             StartWidget.refresh(this)
             check(ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
-            if (customMode) {
-                customAgent = CustomAgentRunner(
-                    owner = this,
-                    ax = ax,
-                    screen = screen,
-                    controls = controls!!,
-                    gesture = gesture!!,
-                    channel = customChannel!!,
-                    task = task.trim(),
-                ).also { it.start() }
-            } else {
-                peer = SkydivePeer(this, task, projection!!, captureSize()).also { it.start() }
-                main.postDelayed(deadline, handshake.toLong())
+            when {
+                liveMode -> {
+                    val ch = customChannel!!
+                    liveRunner = when (ch.apiFormat) {
+                        ApiFormat.GEMINI_LIVE -> GeminiLiveRunner(
+                            owner = this,
+                            ax = ax,
+                            screen = screen,
+                            controls = controls!!,
+                            gesture = gesture!!,
+                            channel = ch,
+                            initialTask = task.trim(),
+                        )
+                        ApiFormat.QWEN_LIVE -> QwenLiveRunner(
+                            owner = this,
+                            ax = ax,
+                            screen = screen,
+                            controls = controls!!,
+                            gesture = gesture!!,
+                            channel = ch,
+                            initialTask = task.trim(),
+                        )
+                        ApiFormat.OPENAI_LIVE -> OpenAiLivePeer(
+                            owner = this,
+                            ax = ax,
+                            screen = screen,
+                            controls = controls!!,
+                            gesture = gesture!!,
+                            channel = ch,
+                            permission = projection!!,
+                            captureSize = captureSize(),
+                            initialTask = task.trim(),
+                        )
+                        else -> error("Unsupported live protocol: ${ch.apiFormat}")
+                    }.also { it.start() }
+                    main.postDelayed(deadline, handshake.toLong())
+                }
+                customMode -> {
+                    customAgent = CustomAgentRunner(
+                        owner = this,
+                        ax = ax,
+                        screen = screen,
+                        controls = controls!!,
+                        gesture = gesture!!,
+                        channel = customChannel!!,
+                        task = task.trim(),
+                    ).also { it.start() }
+                }
+                else -> {
+                    peer = SkydivePeer(this, task, projection!!, captureSize()).also { it.start() }
+                    main.postDelayed(deadline, handshake.toLong())
+                }
             }
             main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) },
                 transport.getLong("skydiveCallMs"))
@@ -148,6 +225,7 @@ class SkydiveForeground : android.app.Service() {
     fun observe() {
         if (active !== this) return
         customAgent?.onUiEvent()
+        liveRunner?.onUiEvent()
         val bounds = ax.getSystemService(WindowManager::class.java)!!.maximumWindowMetrics.bounds
         val resized = bounds != screen
         val next = runCatching { ax.target() }.getOrNull()
@@ -238,6 +316,8 @@ class SkydiveForeground : android.app.Service() {
         peer?.close()
         customAgent?.close()
         customAgent = null
+        liveRunner?.close()
+        liveRunner = null
         val pillShown = try {
             timedOut && reason != null && controls?.showEndPill(reason) == true
         } catch (e: RuntimeException) {

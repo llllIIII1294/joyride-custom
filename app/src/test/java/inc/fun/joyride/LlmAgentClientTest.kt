@@ -117,9 +117,76 @@ class LlmAgentClientTest {
         val openAi = """{"data":[{"id":"deepseek-reasoner"},{"id":"deepseek-chat"},{"id":"deepseek-chat"}]}"""
         assertEquals(listOf("deepseek-chat", "deepseek-reasoner"), LlmAgentClient.parseModelIds(openAi))
 
-        val gemini = """{"models":[{"name":"models/gemini-2.5-pro"},{"name":"models/gemini-2.5-flash"}]}"""
-        assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-pro"), LlmAgentClient.parseModelIds(gemini))
+        val gemini = """{"models":[{"name":"models/gemini-2.5-pro"},{"name":"models/gemini-live-1","supportedGenerationMethods":["bidiGenerateContent"]},{"name":"models/gemini-2.5-flash"}]}"""
+        assertEquals(
+            listOf("gemini-live-1", "gemini-2.5-flash", "gemini-2.5-pro"),
+            LlmAgentClient.parseModelIds(gemini, ApiFormat.GEMINI_LIVE)
+        )
+
+        val oaiLive = """{"data":[{"id":"gpt-4o"},{"id":"gpt-live-1.2"},{"id":"gpt-realtime-2.1"}]}"""
+        assertEquals(
+            listOf("gpt-live-1.2", "gpt-realtime-2.1", "gpt-4o"),
+            LlmAgentClient.parseModelIds(oaiLive, ApiFormat.OPENAI_LIVE)
+        )
+
+        val qwenLive = """{"data":[{"id":"qwen-plus"},{"id":"qwen3.8-omni-flash-realtime"}]}"""
+        assertEquals(
+            listOf("qwen3.8-omni-flash-realtime", "qwen-plus"),
+            LlmAgentClient.parseModelIds(qwenLive, ApiFormat.QWEN_LIVE)
+        )
+
+        val bareArray = """[{"id":"m-b"},{"id":"m-a"}]"""
+        assertEquals(listOf("m-a", "m-b"), LlmAgentClient.parseModelIds(bareArray))
 
         assertTrue(LlmAgentClient.parseModelIds("{}").isEmpty())
     }
+
+    @Test fun fetchModelsWorksEndToEndAndFallsBackOn404() {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        try {
+            var seenAuth = ""
+            server.createContext("/api/coding/v3/models") { ex ->
+                ex.sendResponseHeaders(404, -1)
+                ex.close()
+            }
+            server.createContext("/api/v3/models") { ex ->
+                seenAuth = ex.requestHeaders.getFirst("Authorization").orEmpty()
+                val bytes = """{"data":[{"id":"doubao-seed-2.0-lite"},{"id":"ark-code-latest"}]}""".toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            var seenGoogKey = ""
+            server.createContext("/v1beta/models") { ex ->
+                seenGoogKey = ex.requestHeaders.getFirst("x-goog-api-key").orEmpty()
+                val bytes = """{"models":[{"name":"models/gemini-2.5-flash"},{"name":"models/gemini-4-live","supportedGenerationMethods":["bidiGenerateContent"]}]}""".toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            server.start()
+            val port = server.address.port
+
+            val codingCh = OfficialProvider.DOUBAO.defaultChannel().copy(
+                baseUrl = "http://127.0.0.1:$port/api/coding/v3",
+                apiKey = "ark-secret",
+            )
+            val res = LlmAgentClient(codingCh).use { it.fetchModels() }
+            assertTrue(res is ModelListResult.Success)
+            assertEquals("Bearer ark-secret", seenAuth)
+            assertEquals(listOf("ark-code-latest", "doubao-seed-2.0-lite"), (res as ModelListResult.Success).models)
+
+            val gemLiveCh = OfficialProvider.GEMINI_LIVE.defaultChannel().copy(
+                baseUrl = "ws://127.0.0.1:$port/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+                apiKey = "AIza-local",
+            )
+            val gemRes = LlmAgentClient(gemLiveCh).use { it.fetchModels() }
+            assertTrue(gemRes is ModelListResult.Success)
+            assertEquals("AIza-local", seenGoogKey)
+            assertEquals(listOf("gemini-4-live", "gemini-2.5-flash"), (gemRes as ModelListResult.Success).models)
+        } finally {
+            server.stop(0)
+        }
+    }
 }
+

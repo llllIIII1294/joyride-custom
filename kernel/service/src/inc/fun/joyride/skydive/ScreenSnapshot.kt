@@ -48,7 +48,7 @@ data class ScreenTree(
     fun elementByIndex(index: Int): ScreenElement? = elements.firstOrNull { it.index == index }
 
     /** Formats a token-efficient description optimized for fast LLM TTFT and high click accuracy. */
-    fun toPromptText(): String = buildString {
+    fun toPromptText(maxElements: Int = Int.MAX_VALUE): String = buildString {
         append("App: ").append(packageName.ifBlank { "unknown" })
             .append(" | Screen: ").append(screenWidth).append('x').append(screenHeight)
             .append(" | IME: ").append(if (keyboardVisible) "on" else "off")
@@ -57,7 +57,7 @@ data class ScreenTree(
             append("(No accessible UI nodes found on current window)")
             return@buildString
         }
-        for (el in elements) {
+        for (el in elements.take(maxElements)) {
             append('[').append(el.index).append("] ")
             append(el.className)
             val label = buildString {

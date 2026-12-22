@@ -165,4 +165,55 @@ class ModelConfigTest {
         assertTrue(authUrl.contains("code_challenge_method=S256"))
         assertTrue(authUrl.contains("state=st456"))
     }
+
+    @Test fun liveVideoProtocolsCategoriesAndModelsDiscoveryWork() {
+        val hub = ModelHubState()
+        val liveChannels = hub.officialChannelsIn(ProviderCategory.REALTIME_STREAM)
+        assertEquals(
+            listOf("official_gemini_live", "official_openai_live", "official_qwen_live"),
+            liveChannels.map { it.id }
+        )
+        assertTrue(hub.officialChannelsIn(ProviderCategory.MULTIMODAL_VISION).any { it.id == "official_doubao" })
+        assertTrue(hub.officialChannelsIn(ProviderCategory.FAST_TEXT_PLAN).any { it.id == "official_deepseek" })
+
+        // Gemini Live WS + REST /models discovery
+        val gemLive = OfficialProvider.GEMINI_LIVE.defaultChannel().copy(apiKey = "AIzaTest")
+        assertNull(gemLive.validate())
+        assertTrue(gemLive.isLiveStream())
+        assertFalse(gemLive.apiFormat.needsScreenProjection())
+        assertTrue(gemLive.liveWebSocketUrl(true).startsWith("wss://generativelanguage.googleapis.com/ws/"))
+        assertTrue(gemLive.liveWebSocketUrl(true).contains("key=AIzaTest"))
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", gemLive.modelsUrl())
+
+        // OpenAI GPT-Live WebRTC + backend model persistence
+        val oaiLive = OfficialProvider.OPENAI_LIVE.defaultChannel().copy(apiKey = "sk-live", backendModel = "gpt-6-luna")
+        assertNull(oaiLive.validate())
+        assertTrue(oaiLive.apiFormat.needsScreenProjection())
+        assertEquals("https://api.openai.com/v1/live/sessions", oaiLive.liveSessionsUrl())
+        assertEquals("https://api.openai.com/v1/models", oaiLive.modelsUrl())
+        assertEquals("gpt-6-luna", ModelChannel.fromJson(oaiLive.toJson()).effectiveBackendModel())
+
+        // Qwen Omni Live WS + WorkspaceId validation + REST /models discovery
+        val qwenLive = OfficialProvider.QWEN_LIVE.defaultChannel().copy(apiKey = "sk-dash")
+        assertNull(qwenLive.validate())
+        assertEquals(
+            "wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen3.5-omni-plus-realtime",
+            qwenLive.liveWebSocketUrl(false)
+        )
+        assertEquals("https://dashscope.aliyuncs.com/compatible-mode/v1/models", qwenLive.modelsUrl())
+
+        val qwenPlaceholder = qwenLive.copy(baseUrl = OfficialProvider.QWEN_LIVE.endpointPresets[1].baseUrl)
+        assertNotNull(qwenPlaceholder.validate())
+        assertTrue(qwenPlaceholder.validate()!!.contains("{WorkspaceId}"))
+
+        // Doubao Coding Plan fallback models URL
+        val doubaoCoding = OfficialProvider.DOUBAO.defaultChannel()
+            .copy(baseUrl = "https://ark.cn-beijing.volces.com/api/coding/v3", apiKey = "ark-key")
+        assertEquals("https://ark.cn-beijing.volces.com/api/v3/models", doubaoCoding.fallbackModelsUrl())
+
+        // Active mode resolves to LIVE_STREAM when a live channel is active
+        val activeLiveHub = hub.upsert(gemLive, activate = true)
+        assertEquals(EngineMode.LIVE_STREAM, activeLiveHub.activeMode(chatSignedIn = true))
+    }
 }
+

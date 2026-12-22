@@ -71,6 +71,8 @@ class MainActivity : ComponentActivity() {
     private var offerWidget = false
     private var pendingStart = false
     private var pendingCustomTask: String? = null
+    private var pendingLiveStream = false
+    private var pendingLiveTask = ""
     private var pendingSpeechAutoRun = true
     private var voiceHint = ""
     private var popup: PopupMenu? = null
@@ -95,7 +97,7 @@ class MainActivity : ComponentActivity() {
             onResult = { text, autoRun ->
                 voiceHint = ""
                 (current as? HomeView)?.setTaskText(text)
-                if (autoRun) startCustomTask(text) else refresh()
+                if (autoRun) startActiveTask(text) else refresh()
             },
             onFallbackIntent = { intent, autoRun ->
                 pendingSpeechAutoRun = autoRun
@@ -131,6 +133,8 @@ class MainActivity : ComponentActivity() {
         accessStep = state?.getString("accessStep")?.let(AccessStep::valueOf) ?: AccessStep.INTRO
         pendingStart = state?.getBoolean("pendingStart") == true
         pendingCustomTask = state?.getString("pendingCustomTask")
+        pendingLiveStream = state?.getBoolean("pendingLiveStream") == true
+        pendingLiveTask = state?.getString("pendingLiveTask").orEmpty()
         controlsWait.deadline = state?.getLong("controlsDeadline") ?: 0L
         accessDenied = state?.getBoolean("accessDenied") == true
         widgetStart = state?.getBoolean("widgetStart") ?: isWidgetStart(intent)
@@ -156,6 +160,8 @@ class MainActivity : ComponentActivity() {
         out.putBoolean("widgetStart", widgetStart)
         out.putBoolean("pendingStart", pendingStart)
         out.putString("pendingCustomTask", pendingCustomTask)
+        out.putBoolean("pendingLiveStream", pendingLiveStream)
+        out.putString("pendingLiveTask", pendingLiveTask)
         out.putLong("controlsDeadline", controlsWait.deadline)
     }
 
@@ -206,7 +212,7 @@ class MainActivity : ComponentActivity() {
                 options = ::options,
                 discord = { browse(Uri.parse("https://discord.gg/qYBbGmwBhr")) },
                 onModelClick = { openModelsPage(fromHome = true) },
-                onRunText = { task -> startCustomTask(task) },
+                onRunText = { task -> startActiveTask(task) },
                 onVoiceClick = { requestVoiceTaskInput(autoRun = true) },
                 onHistoryClick = ::openTaskHistory,
             )
@@ -256,7 +262,7 @@ class MainActivity : ComponentActivity() {
             records = historyStore.loadAll(),
             onRerun = { task ->
                 (current as? HomeView)?.setTaskText(task)
-                startCustomTask(task)
+                startActiveTask(task)
             },
             onClear = {
                 historyStore.clear()
@@ -409,6 +415,8 @@ class MainActivity : ComponentActivity() {
                         ControlsWait.Result.TIMEOUT -> {
                             pendingStart = false
                             pendingCustomTask = null
+                            pendingLiveStream = false
+                            pendingLiveTask = ""
                             message = getString(R.string.controls_timeout)
                         }
                         ControlsWait.Result.IDLE -> Unit
@@ -422,13 +430,15 @@ class MainActivity : ComponentActivity() {
                     controlsWait.deadline != 0L -> getString(R.string.controls_wait)
                     else -> message
                 }
-                val showCustomComposer = engineMode == EngineMode.CUSTOM && !live && !pendingStart
+                val isLiveChannel = engineMode == EngineMode.LIVE_STREAM
+                val showCustomComposer = (engineMode == EngineMode.CUSTOM || isLiveChannel) && !live && !pendingStart
                 view.show(live, pendingStart, status, if (offerWidget) ::addWidget else null)
                 view.showCustomControls(
                     showBadge = !live,
                     modelSummary = hub.activeSummary(login.signedIn),
                     showComposer = showCustomComposer,
                     listening = voiceInput?.isListening == true,
+                    liveStreamMode = isLiveChannel,
                 )
             }
         }
@@ -439,13 +449,44 @@ class MainActivity : ComponentActivity() {
             SkydiveForeground.active?.end()
             return
         }
-        if (activeEngineMode() == EngineMode.CUSTOM) {
-            val typed = (current as? HomeView)?.taskText().orEmpty()
-            if (typed.isNotEmpty()) startCustomTask(typed)
-            else requestVoiceTaskInput(autoRun = true)
-        } else {
-            startVoice()
+        when (activeEngineMode()) {
+            EngineMode.LIVE_STREAM -> {
+                val typed = (current as? HomeView)?.taskText().orEmpty()
+                startLiveStream(typed)
+            }
+            EngineMode.CUSTOM -> {
+                val typed = (current as? HomeView)?.taskText().orEmpty()
+                if (typed.isNotEmpty()) startCustomTask(typed)
+                else requestVoiceTaskInput(autoRun = true)
+            }
+            EngineMode.SKYDIVE -> startVoice()
         }
+    }
+
+    private fun startActiveTask(rawTask: String) {
+        if (activeEngineMode() == EngineMode.LIVE_STREAM) {
+            startLiveStream(rawTask)
+        } else {
+            startCustomTask(rawTask)
+        }
+    }
+
+    private fun startLiveStream(initialTask: String) {
+        if (page != Page.HOME || signing || live || pendingStart) return
+        val channel = hubState().effectiveCustomChannel()
+        if (channel == null || !channel.isLiveStream()) {
+            openModelsPage(fromHome = true)
+            return
+        }
+        voiceInput?.cancel()
+        offerWidget = false
+        message = ""
+        pendingCustomTask = null
+        pendingLiveStream = true
+        pendingLiveTask = initialTask.trim()
+        pendingStart = true
+        controlsWait.begin(SystemClock.uptimeMillis())
+        refresh()
     }
 
     private fun startCustomTask(rawTask: String) {
@@ -464,6 +505,8 @@ class MainActivity : ComponentActivity() {
         voiceInput?.cancel()
         offerWidget = false
         message = ""
+        pendingLiveStream = false
+        pendingLiveTask = ""
         pendingCustomTask = task
         pendingStart = true
         controlsWait.begin(SystemClock.uptimeMillis())
@@ -500,9 +543,45 @@ class MainActivity : ComponentActivity() {
                 )
             }
             refresh()
+        } else if (pendingLiveStream) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MICROPHONE)
+            } else {
+                launchLiveStreamOrShare()
+            }
         } else {
             requestVoicePermissions()
         }
+    }
+
+    private fun launchLiveStreamOrShare() {
+        val channel = hubState().effectiveCustomChannel()
+        if (channel == null || !channel.isLiveStream()) {
+            pendingStart = false
+            pendingLiveStream = false
+            pendingLiveTask = ""
+            openModelsPage(fromHome = true)
+            return
+        }
+        if (channel.apiFormat.needsScreenProjection()) {
+            share()
+            return
+        }
+        val task = pendingLiveTask
+        pendingStart = false
+        pendingLiveStream = false
+        pendingLiveTask = ""
+        if (!connected) {
+            message = getString(R.string.controls_timeout)
+        } else {
+            (current as? HomeView)?.setTaskText("")
+            startForegroundService(
+                Intent(this, SkydiveForeground::class.java)
+                    .putExtra(SkydiveForeground.EXTRA_LIVE_MODE, true)
+                    .putExtra(SkydiveForeground.EXTRA_TASK, task)
+            )
+        }
+        refresh()
     }
 
     private fun browse(uri: Uri) {
@@ -624,6 +703,8 @@ class MainActivity : ComponentActivity() {
     private fun skip() {
         pendingStart = false
         pendingCustomTask = null
+        pendingLiveStream = false
+        pendingLiveTask = ""
         finishSetup()
     }
 
@@ -632,11 +713,19 @@ class MainActivity : ComponentActivity() {
         setup.edit().putBoolean("finished", true).apply()
         val resumeStart = pendingStart
         val resumeTask = pendingCustomTask
+        val resumeLive = pendingLiveStream
+        val resumeLiveTask = pendingLiveTask
         pendingStart = false
         pendingCustomTask = null
+        pendingLiveStream = false
+        pendingLiveTask = ""
         show(Page.HOME)
         if (resumeStart) {
-            if (resumeTask != null) startCustomTask(resumeTask) else startVoice()
+            when {
+                resumeLive -> startLiveStream(resumeLiveTask)
+                resumeTask != null -> startCustomTask(resumeTask)
+                else -> startVoice()
+            }
         }
     }
 
@@ -746,6 +835,8 @@ class MainActivity : ComponentActivity() {
         message = ""
         if (!login.signedIn) return openModelsPage(fromHome = true)
         pendingCustomTask = null
+        pendingLiveStream = false
+        pendingLiveTask = ""
         pendingStart = true
         controlsWait.begin(SystemClock.uptimeMillis())
         refresh()
@@ -779,10 +870,13 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (code != MICROPHONE || !pendingStart) return
-        if (grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) share()
-        else {
+        if (grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            if (pendingLiveStream) launchLiveStreamOrShare() else share()
+        } else {
             pendingStart = false
-            message = "Allow microphone access to start a voice session."
+            pendingLiveStream = false
+            pendingLiveTask = ""
+            message = "请允许麦克风权限以开启实时音视频通话"
             refresh()
         }
     }
@@ -795,17 +889,35 @@ class MainActivity : ComponentActivity() {
                     ?.firstOrNull()?.trim().orEmpty()
                 if (spoken.isNotEmpty()) {
                     (current as? HomeView)?.setTaskText(spoken)
-                    if (pendingSpeechAutoRun) startCustomTask(spoken)
+                    if (pendingSpeechAutoRun) startActiveTask(spoken)
                 }
             }
             return
         }
         if (code != SCREEN || !pendingStart) return
+        val wasLive = pendingLiveStream
+        val liveTask = pendingLiveTask
         pendingStart = false
-        if (result == RESULT_OK && data != null && login.signedIn && !live) {
-            if (!connected) message = getString(R.string.controls_timeout)
-            else startForegroundService(Intent(this, SkydiveForeground::class.java)
-                .putExtra("projection", data).putExtra("task", ""))
+        pendingLiveStream = false
+        pendingLiveTask = ""
+        if (result == RESULT_OK && data != null && !live) {
+            if (!connected) {
+                message = getString(R.string.controls_timeout)
+            } else if (wasLive) {
+                (current as? HomeView)?.setTaskText("")
+                startForegroundService(
+                    Intent(this, SkydiveForeground::class.java)
+                        .putExtra(SkydiveForeground.EXTRA_LIVE_MODE, true)
+                        .putExtra("projection", data)
+                        .putExtra(SkydiveForeground.EXTRA_TASK, liveTask)
+                )
+            } else if (login.signedIn) {
+                startForegroundService(
+                    Intent(this, SkydiveForeground::class.java)
+                        .putExtra("projection", data)
+                        .putExtra("task", "")
+                )
+            }
         }
         refresh()
     }

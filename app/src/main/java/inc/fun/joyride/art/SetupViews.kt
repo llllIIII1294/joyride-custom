@@ -664,11 +664,17 @@ internal class HomeView(
         modelSummary: String,
         showComposer: Boolean,
         listening: Boolean,
+        liveStreamMode: Boolean = false,
     ) {
         modelBadge.visibility = if (showBadge) VISIBLE else GONE
-        historyBadge.visibility = if (showComposer) VISIBLE else GONE
+        historyBadge.visibility = if (showBadge) VISIBLE else GONE
         if (showBadge) modelBadge.text = "● $modelSummary ›"
         composer.visibility = if (showComposer) VISIBLE else GONE
+        taskInput.hint = if (liveStreamMode) {
+            "可选：输入开场指令，或直接点 Start 开启实时音视频…"
+        } else {
+            "输入任务或点语音（如：打开微信给张三发消息）"
+        }
         voiceButton.text = if (listening) "停止" else "语音"
         voiceButton.setTextColor(if (listening) Color.WHITE else ink)
         voiceButton.background = GradientDrawable().apply {

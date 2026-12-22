@@ -190,26 +190,184 @@ internal class LlmAgentClient(private val channel: ModelChannel) : AutoCloseable
     fun testConnection(): ConnectionTestResult {
         val validationError = channel.validate()
         if (validationError != null) return ConnectionTestResult.Failure(validationError)
-        val endpoint = channel.endpointUrl()
+        return when (channel.apiFormat) {
+            ApiFormat.GEMINI_LIVE -> testGeminiLiveConnection()
+            ApiFormat.QWEN_LIVE -> testQwenLiveConnection()
+            ApiFormat.OPENAI_LIVE -> testOpenAiLiveConnection()
+            ApiFormat.OPENAI, ApiFormat.ANTHROPIC -> {
+                val endpoint = channel.endpointUrl()
+                val started = System.nanoTime()
+                try {
+                    val payload = buildTestPayload(channel)
+                    val reply = executeSimple(endpoint, payload)
+                    val ms = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+                    ConnectionTestResult.Success(reply.ifBlank { "OK" }.take(60), ms)
+                } catch (e: Exception) {
+                    ConnectionTestResult.Failure(e.message ?: e.javaClass.simpleName)
+                }
+            }
+        }
+    }
+
+    private fun testGeminiLiveConnection(): ConnectionTestResult {
         val started = System.nanoTime()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var outcome: ConnectionTestResult? = null
+        var wsRef: SimpleWebSocket? = null
         return try {
-            val payload = buildTestPayload(channel)
-            val reply = executeSimple(endpoint, payload)
-            val ms = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
-            ConnectionTestResult.Success(reply.ifBlank { "OK" }.take(60), ms)
+            val ws = SimpleWebSocket(
+                url = channel.liveWebSocketUrl(includeSecret = true),
+                connectTimeoutMs = 12_000,
+                readTimeoutMs = 12_000,
+                onOpen = {
+                    val setup = LiveProtocol.buildGeminiSetup(
+                        model = channel.model,
+                        systemInstruction = "Connection check.",
+                        tools = PhoneToolBridge.geminiToolsJson(),
+                    )
+                    wsRef?.sendText(setup)
+                },
+                onMessage = { raw ->
+                    for (ev in LiveProtocol.parseGeminiServerMessage(raw)) {
+                        when (ev) {
+                            is GeminiLiveEvent.SetupComplete -> {
+                                val ms = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+                                outcome = ConnectionTestResult.Success("Gemini Live WS 握手成功 (${channel.model})", ms)
+                                latch.countDown()
+                            }
+                            is GeminiLiveEvent.Error -> {
+                                outcome = ConnectionTestResult.Failure(ev.message)
+                                latch.countDown()
+                            }
+                            else -> Unit
+                        }
+                    }
+                },
+                onClose = { code, reason ->
+                    if (outcome == null) {
+                        outcome = ConnectionTestResult.Failure("WS 已关闭 ($code${if (reason.isNotBlank()) ": $reason" else ""})")
+                        latch.countDown()
+                    }
+                },
+                onError = { err ->
+                    if (outcome == null) {
+                        outcome = ConnectionTestResult.Failure(err.message ?: err.javaClass.simpleName)
+                        latch.countDown()
+                    }
+                },
+            )
+            wsRef = ws
+            ws.connectBlocking()
+            if (!latch.await(12, java.util.concurrent.TimeUnit.SECONDS)) {
+                outcome = ConnectionTestResult.Failure("等待 Gemini Live setupComplete 超时")
+            }
+            ws.closeGracefully(1000, "test_done")
+            outcome ?: ConnectionTestResult.Failure("未收到 Gemini Live 响应")
         } catch (e: Exception) {
+            runCatching { wsRef?.close() }
             ConnectionTestResult.Failure(e.message ?: e.javaClass.simpleName)
         }
     }
 
+    private fun testQwenLiveConnection(): ConnectionTestResult {
+        val started = System.nanoTime()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var outcome: ConnectionTestResult? = null
+        var wsRef: SimpleWebSocket? = null
+        val headers = buildMap {
+            val key = channel.apiKey.trim()
+            if (key.isNotEmpty()) put("Authorization", "Bearer $key")
+        }
+        return try {
+            val ws = SimpleWebSocket(
+                url = channel.liveWebSocketUrl(includeSecret = false),
+                headers = headers,
+                connectTimeoutMs = 12_000,
+                readTimeoutMs = 12_000,
+                onMessage = { raw ->
+                    when (val ev = LiveProtocol.parseQwenServerEvent(raw)) {
+                        is QwenLiveEvent.SessionCreated -> {
+                            wsRef?.sendText(
+                                LiveProtocol.buildQwenSessionUpdate(
+                                    instructions = "Connection check.",
+                                    tools = PhoneToolBridge.qwenToolsJson(),
+                                )
+                            )
+                        }
+                        is QwenLiveEvent.SessionUpdated -> {
+                            val ms = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+                            outcome = ConnectionTestResult.Success("通义千问实时 WS 握手成功 (${channel.model})", ms)
+                            latch.countDown()
+                        }
+                        is QwenLiveEvent.Error -> {
+                            outcome = ConnectionTestResult.Failure(ev.message)
+                            latch.countDown()
+                        }
+                        else -> Unit
+                    }
+                },
+                onClose = { code, reason ->
+                    if (outcome == null) {
+                        outcome = ConnectionTestResult.Failure("WS 已关闭 ($code${if (reason.isNotBlank()) ": $reason" else ""})")
+                        latch.countDown()
+                    }
+                },
+                onError = { err ->
+                    if (outcome == null) {
+                        outcome = ConnectionTestResult.Failure(err.message ?: err.javaClass.simpleName)
+                        latch.countDown()
+                    }
+                },
+            )
+            wsRef = ws
+            ws.connectBlocking()
+            if (!latch.await(12, java.util.concurrent.TimeUnit.SECONDS)) {
+                outcome = ConnectionTestResult.Failure("等待通义千问实时会话确认超时")
+            }
+            ws.closeGracefully(1000, "test_done")
+            outcome ?: ConnectionTestResult.Failure("未收到通义千问实时响应")
+        } catch (e: Exception) {
+            runCatching { wsRef?.close() }
+            ConnectionTestResult.Failure(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    private fun testOpenAiLiveConnection(): ConnectionTestResult {
+        // Verify API key and live model availability via GET /v1/models without triggering WebRTC session billing.
+        return when (val models = fetchModels()) {
+            is ModelListResult.Success -> {
+                val target = channel.model.trim()
+                val hasModel = models.models.any { it.equals(target, ignoreCase = true) }
+                val note = if (hasModel) {
+                    "鉴权通过，已检测到实时模型 $target"
+                } else {
+                    "鉴权通过（共 ${models.models.size} 个模型；未在列表中看到 $target，请确认账号权限）"
+                }
+                ConnectionTestResult.Success(note, models.latencyMs)
+            }
+            is ModelListResult.Failure -> ConnectionTestResult.Failure(models.message)
+        }
+    }
+
     fun fetchModels(): ModelListResult {
-        val endpoint = channel.modelsUrl()
-        if (!endpoint.startsWith("http://", ignoreCase = true) && !endpoint.startsWith("https://", ignoreCase = true)) {
-            return ModelListResult.Failure("请先填写有效的 Base URL")
+        val primary = channel.modelsUrl()
+        if (!primary.startsWith("http://", ignoreCase = true) && !primary.startsWith("https://", ignoreCase = true)) {
+            return ModelListResult.Failure("请先填写有效的接口地址")
         }
         if (channel.apiKey.trim().isEmpty() && !channel.isLocalHost()) {
-            return ModelListResult.Failure("请先填写 API Key")
+            return ModelListResult.Failure("请先填写 API Key 再获取模型列表")
         }
+        val first = fetchModelsOnce(primary)
+        if (first is ModelListResult.Success) return first
+        val fallback = channel.fallbackModelsUrl()
+        if (fallback != null && fallback != primary && first is ModelListResult.Failure && first.message.startsWith("HTTP 404")) {
+            val second = fetchModelsOnce(fallback)
+            if (second is ModelListResult.Success) return second
+        }
+        return first
+    }
+
+    private fun fetchModelsOnce(endpoint: String): ModelListResult {
         val started = System.nanoTime()
         val conn = openConnection(endpoint, readTimeoutMs = 20_000, method = "GET")
         return try {
@@ -218,9 +376,9 @@ internal class LlmAgentClient(private val channel: ModelChannel) : AutoCloseable
                 return ModelListResult.Failure(readErrorMessage(status, conn.errorStream))
             }
             val body = conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-            val ids = parseModelIds(body)
+            val ids = parseModelIds(body, channel.apiFormat)
             val ms = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
-            if (ids.isEmpty()) ModelListResult.Failure("接口返回为空，请手动填写模型名")
+            if (ids.isEmpty()) ModelListResult.Failure("接口返回模型列表为空，请手动填写或点快捷标签")
             else ModelListResult.Success(ids, ms)
         } catch (e: Exception) {
             ModelListResult.Failure(e.message ?: e.javaClass.simpleName)
@@ -248,12 +406,15 @@ internal class LlmAgentClient(private val channel: ModelChannel) : AutoCloseable
             setRequestProperty("User-Agent", "Joyride-Android/1")
             val key = channel.apiKey.trim()
             when (channel.apiFormat) {
-                ApiFormat.OPENAI -> {
+                ApiFormat.OPENAI, ApiFormat.OPENAI_LIVE, ApiFormat.QWEN_LIVE -> {
                     if (key.isNotEmpty()) setRequestProperty("Authorization", "Bearer $key")
                 }
                 ApiFormat.ANTHROPIC -> {
                     if (key.isNotEmpty()) setRequestProperty("x-api-key", key)
                     setRequestProperty("anthropic-version", "2023-06-01")
+                }
+                ApiFormat.GEMINI_LIVE -> {
+                    if (key.isNotEmpty()) setRequestProperty("x-goog-api-key", key)
                 }
             }
         }
@@ -414,38 +575,6 @@ Allowed operations (one JSON object per line):
         ): JSONObject {
             val reasoning = channel.isReasoningModel()
             return when (channel.apiFormat) {
-                ApiFormat.OPENAI -> {
-                    val messages = JSONArray()
-                        .put(JSONObject().put("role", "system").put("content", systemPrompt))
-                    val userContent: Any = if (!screenshotBase64.isNullOrEmpty()) {
-                        JSONArray()
-                            .put(JSONObject().put("type", "text").put("text", userPrompt))
-                            .put(
-                                JSONObject()
-                                    .put("type", "image_url")
-                                    .put(
-                                        "image_url",
-                                        JSONObject().put("url", "data:image/jpeg;base64,$screenshotBase64")
-                                    )
-                            )
-                    } else {
-                        userPrompt
-                    }
-                    messages.put(JSONObject().put("role", "user").put("content", userContent))
-                    JSONObject()
-                        .put("model", channel.model.trim())
-                        .put("messages", messages)
-                        .put("stream", stream)
-                        .apply {
-                            if (reasoning) {
-                                put("max_completion_tokens", 2048)
-                            } else {
-                                put("temperature", 0.1)
-                                put("max_tokens", 320)
-                            }
-                        }
-                }
-
                 ApiFormat.ANTHROPIC -> {
                     val userContent: Any = if (!screenshotBase64.isNullOrEmpty()) {
                         JSONArray()
@@ -479,12 +608,52 @@ Allowed operations (one JSON object per line):
                             }
                         }
                 }
+
+                ApiFormat.OPENAI, ApiFormat.GEMINI_LIVE, ApiFormat.OPENAI_LIVE, ApiFormat.QWEN_LIVE -> {
+                    val messages = JSONArray()
+                        .put(JSONObject().put("role", "system").put("content", systemPrompt))
+                    val userContent: Any = if (!screenshotBase64.isNullOrEmpty()) {
+                        JSONArray()
+                            .put(JSONObject().put("type", "text").put("text", userPrompt))
+                            .put(
+                                JSONObject()
+                                    .put("type", "image_url")
+                                    .put(
+                                        "image_url",
+                                        JSONObject().put("url", "data:image/jpeg;base64,$screenshotBase64")
+                                    )
+                            )
+                    } else {
+                        userPrompt
+                    }
+                    messages.put(JSONObject().put("role", "user").put("content", userContent))
+                    JSONObject()
+                        .put("model", channel.model.trim())
+                        .put("messages", messages)
+                        .put("stream", stream)
+                        .apply {
+                            if (reasoning) {
+                                put("max_completion_tokens", 2048)
+                            } else {
+                                put("temperature", 0.1)
+                                put("max_tokens", 320)
+                            }
+                        }
+                }
             }
         }
 
         fun buildTestPayload(channel: ModelChannel): JSONObject {
             return when (channel.apiFormat) {
-                ApiFormat.OPENAI -> JSONObject()
+                ApiFormat.ANTHROPIC -> JSONObject()
+                    .put("model", channel.model.trim())
+                    .put("max_tokens", 16)
+                    .put(
+                        "messages",
+                        JSONArray().put(JSONObject().put("role", "user").put("content", "Reply OK"))
+                    )
+
+                ApiFormat.OPENAI, ApiFormat.GEMINI_LIVE, ApiFormat.OPENAI_LIVE, ApiFormat.QWEN_LIVE -> JSONObject()
                     .put("model", channel.model.trim())
                     .put("stream", false)
                     .put(
@@ -495,27 +664,12 @@ Allowed operations (one JSON object per line):
                         if (channel.isReasoningModel()) put("max_completion_tokens", 64)
                         else put("max_tokens", 16)
                     }
-
-                ApiFormat.ANTHROPIC -> JSONObject()
-                    .put("model", channel.model.trim())
-                    .put("max_tokens", 16)
-                    .put(
-                        "messages",
-                        JSONArray().put(JSONObject().put("role", "user").put("content", "Reply OK"))
-                    )
             }
         }
 
         fun extractSseDelta(format: ApiFormat, data: String): String? {
             val json = runCatching { JSONObject(data) }.getOrNull() ?: return null
             return when (format) {
-                ApiFormat.OPENAI -> {
-                    val choice = json.optJSONArray("choices")?.optJSONObject(0) ?: return null
-                    val delta = choice.optJSONObject("delta") ?: choice.optJSONObject("message") ?: return null
-                    val content = delta.opt("content")
-                    if (content is String) content else null
-                }
-
                 ApiFormat.ANTHROPIC -> {
                     val type = json.optString("type")
                     if (type == "content_block_delta") {
@@ -523,13 +677,32 @@ Allowed operations (one JSON object per line):
                         if (delta?.optString("type") == "text_delta") delta.optString("text") else null
                     } else null
                 }
+
+                ApiFormat.OPENAI, ApiFormat.GEMINI_LIVE, ApiFormat.OPENAI_LIVE, ApiFormat.QWEN_LIVE -> {
+                    val choice = json.optJSONArray("choices")?.optJSONObject(0) ?: return null
+                    val delta = choice.optJSONObject("delta") ?: choice.optJSONObject("message") ?: return null
+                    val content = delta.opt("content")
+                    if (content is String) content else null
+                }
             }
         }
 
         fun extractNonStreamingText(format: ApiFormat, body: String): String {
             val json = runCatching { JSONObject(body) }.getOrNull() ?: return body
             return when (format) {
-                ApiFormat.OPENAI -> {
+                ApiFormat.ANTHROPIC -> {
+                    val arr = json.optJSONArray("content") ?: return ""
+                    buildString {
+                        for (i in 0 until arr.length()) {
+                            val block = arr.optJSONObject(i) ?: continue
+                            if (block.optString("type") == "text") {
+                                append(block.optString("text"))
+                            }
+                        }
+                    }
+                }
+
+                ApiFormat.OPENAI, ApiFormat.GEMINI_LIVE, ApiFormat.OPENAI_LIVE, ApiFormat.QWEN_LIVE -> {
                     val choice = json.optJSONArray("choices")?.optJSONObject(0) ?: return ""
                     val msg = choice.optJSONObject("message") ?: return ""
                     val content = msg.opt("content")
@@ -541,18 +714,6 @@ Allowed operations (one JSON object per line):
                             }
                         }
                         else -> ""
-                    }
-                }
-
-                ApiFormat.ANTHROPIC -> {
-                    val arr = json.optJSONArray("content") ?: return ""
-                    buildString {
-                        for (i in 0 until arr.length()) {
-                            val block = arr.optJSONObject(i) ?: continue
-                            if (block.optString("type") == "text") {
-                                append(block.optString("text"))
-                            }
-                        }
                     }
                 }
             }
@@ -572,19 +733,53 @@ Allowed operations (one JSON object per line):
             return out
         }
 
-        fun parseModelIds(body: String): List<String> {
-            val root = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
-            val arr = root.optJSONArray("data") ?: root.optJSONArray("models") ?: return emptyList()
-            val seen = LinkedHashSet<String>()
+        fun parseModelIds(body: String, format: ApiFormat = ApiFormat.OPENAI): List<String> {
+            val trimmed = body.trim()
+            val arr: JSONArray = if (trimmed.startsWith("[")) {
+                runCatching { JSONArray(trimmed) }.getOrNull() ?: return emptyList()
+            } else {
+                val root = runCatching { JSONObject(trimmed) }.getOrNull() ?: return emptyList()
+                root.optJSONArray("data")
+                    ?: root.optJSONArray("models")
+                    ?: root.optJSONArray("items")
+                    ?: root.optJSONArray("result")
+                    ?: return emptyList()
+            }
+            val prioritized = LinkedHashSet<String>()
+            val others = LinkedHashSet<String>()
             for (i in 0 until arr.length()) {
                 val item = arr.optJSONObject(i)
                 val id = when {
-                    item != null -> item.optString("id").ifBlank { item.optString("name") }.removePrefix("models/").trim()
+                    item != null -> item.optString("id")
+                        .ifBlank { item.optString("name") }
+                        .ifBlank { item.optString("model") }
+                        .removePrefix("models/")
+                        .trim()
                     else -> arr.optString(i).removePrefix("models/").trim()
                 }
-                if (id.isNotEmpty()) seen.add(id)
+                if (id.isEmpty()) continue
+                val low = id.lowercase()
+                val isPriority = when (format) {
+                    ApiFormat.GEMINI_LIVE -> {
+                        val methods = item?.optJSONArray("supportedGenerationMethods")
+                        var hasBidi = false
+                        if (methods != null) {
+                            for (m in 0 until methods.length()) {
+                                if (methods.optString(m).equals("bidiGenerateContent", ignoreCase = true)) {
+                                    hasBidi = true
+                                    break
+                                }
+                            }
+                        }
+                        hasBidi || low.contains("live") || low.contains("native-audio")
+                    }
+                    ApiFormat.OPENAI_LIVE -> low.contains("live") || low.contains("realtime")
+                    ApiFormat.QWEN_LIVE -> low.contains("realtime") || low.contains("omni")
+                    else -> false
+                }
+                if (isPriority) prioritized.add(id) else others.add(id)
             }
-            return seen.sorted()
+            return prioritized.sorted() + others.filterNot { it in prioritized }.sorted()
         }
 
         fun readErrorMessage(status: Int, stream: InputStream?): String {

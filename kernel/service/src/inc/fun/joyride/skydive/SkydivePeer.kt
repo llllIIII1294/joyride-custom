@@ -260,7 +260,7 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
     companion object {
         private const val USAGE_LIMIT_MESSAGE = "Skydive usage limit reached"
         private var initialized = false
-        @Synchronized private fun initialize(context: Context) {
+        @Synchronized internal fun initialize(context: Context) {
             if (initialized) return
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
                 .setEnableInternalTracer(false).createInitializationOptions())
