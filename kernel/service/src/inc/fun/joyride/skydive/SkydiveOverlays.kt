@@ -9,8 +9,12 @@ import inc.`fun`.joyride.R
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-/** The cursor, ink and messages never intercept user touches. */
-internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: Long) : AutoCloseable {
+/** The cursor, ink and messages never intercept user touches. An optional compact Stop pill may be attached for custom runs. */
+internal class SkydiveOverlays(
+    private val ax: SkydiveWindows,
+    announcementMs: Long,
+    private val onStop: (() -> Unit)? = null,
+) : AutoCloseable {
     private val wm = ax.getSystemService(WindowManager::class.java)!!
     private fun dp(v: Int) = (v * ax.resources.displayMetrics.density).roundToInt()
     private fun layout(w: Int, h: Int, flags: Int) = WindowManager.LayoutParams(w, h, TYPE_ACCESSIBILITY_OVERLAY,
@@ -24,6 +28,7 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
     private val banner = SkydiveAnnouncement(ax, announcementMs)
     private val ink = SkydiveInk(ax)
     private val pointer = SkydivePointer(ax)
+    private var stopPill: TextView? = null
     private val layer = FrameLayout(ax).apply {
         clipChildren = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -35,6 +40,35 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
     init {
         pointer.connecting()
         wm.addView(layer, layout(MATCH_PARENT, MATCH_PARENT, FLAG_NOT_TOUCHABLE or FLAG_KEEP_SCREEN_ON))
+        if (onStop != null) {
+            val btn = TextView(ax).apply {
+                text = "■ 停止"
+                textSize = 13f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(Color.WHITE)
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                minimumHeight = dp(36)
+                background = GradientDrawable().apply {
+                    setColor(0xd9e53935.toInt())
+                    cornerRadius = dp(24).toFloat()
+                    setStroke(maxOf(1, dp(1)), 0x66ffffff)
+                }
+                contentDescription = "停止当前操控"
+                setOnClickListener { onStop.invoke() }
+            }
+            val lp = layout(WRAP_CONTENT, WRAP_CONTENT, FLAG_NOT_TOUCH_MODAL).apply {
+                gravity = Gravity.TOP or Gravity.END
+                x = dp(12)
+                y = topInset + dp(8)
+                title = "Joyride stop control"
+            }
+            runCatching {
+                wm.addView(btn, lp)
+                stopPill = btn
+            }
+        }
     }
 
     fun connected(voice: Boolean) {
@@ -100,6 +134,10 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
 
     override fun close() {
         targetChanged(false)
+        stopPill?.let { btn ->
+            stopPill = null
+            if (btn.parent != null) runCatching { wm.removeViewImmediate(btn) }
+        }
         if (layer.parent != null) wm.removeViewImmediate(layer)
     }
 }

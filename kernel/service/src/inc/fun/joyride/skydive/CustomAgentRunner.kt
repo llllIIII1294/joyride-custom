@@ -9,6 +9,9 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import inc.`fun`.joyride.ModelChannel
+import inc.`fun`.joyride.TaskHistoryStore
+import inc.`fun`.joyride.TaskRunRecord
+import inc.`fun`.joyride.TaskRunStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,7 +23,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
@@ -43,6 +48,11 @@ internal class CustomAgentRunner(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val shotPool = Executors.newSingleThreadExecutor { Thread(it, "Joyride-Shot") }
     private val client = LlmAgentClient(channel)
+    private val historyStore = TaskHistoryStore(owner)
+    private val startedWallMs = System.currentTimeMillis()
+    private val startedMonoMs = SystemClock.elapsedRealtime()
+    private val traceLines = CopyOnWriteArrayList<String>()
+    private val persisted = AtomicBoolean(false)
     private val uiSeq = AtomicInteger(0)
     private val lastUiMs = AtomicLong(0L)
     @Volatile private var closed = false
@@ -60,7 +70,7 @@ internal class CustomAgentRunner(
                 // Stopped by user or service teardown.
             } catch (e: Exception) {
                 Log.w("Joyride", "Agent loop error: ${e.message}", e)
-                finishSession("执行出错：${e.message ?: e.javaClass.simpleName}", showPill = true)
+                finishSession("执行出错：${e.message ?: e.javaClass.simpleName}", showPill = true, status = TaskRunStatus.FAILED)
             }
         }
     }
@@ -148,19 +158,22 @@ internal class CustomAgentRunner(
             if (closed) return
 
             if (doneNotice != null) {
-                finishSession(doneNotice, showPill = true, completed = true)
+                traceLines.add("#$step [done] $doneNotice")
+                finishSession(doneNotice, showPill = true, completed = true, status = TaskRunStatus.COMPLETED)
                 return
             }
 
             val failure = streamErr
             if (failure != null && ranLabels.isEmpty()) {
-                finishSession("模型调用失败：${failure.message ?: failure.javaClass.simpleName}", showPill = true)
+                val msg = "模型调用失败：${failure.message ?: failure.javaClass.simpleName}"
+                traceLines.add("#$step [error] $msg")
+                finishSession(msg, showPill = true, status = TaskRunStatus.FAILED)
                 return
             }
 
             if (ranLabels.isEmpty()) {
                 if (++emptyStreak >= 2) {
-                    finishSession("模型未返回有效操作，已停止", showPill = true)
+                    finishSession("模型未返回有效操作，已停止", showPill = true, status = TaskRunStatus.FAILED)
                     return
                 }
                 delay(350L)
@@ -168,18 +181,22 @@ internal class CustomAgentRunner(
             }
             emptyStreak = 0
 
+            val appShort = tree.packageName.substringAfterLast('.').ifBlank { tree.packageName }
+            val actionStr = ranLabels.joinToString(" -> ")
+            val outcomeStr = ranOutcomes.joinToString(", ")
+            traceLines.add("#$step [$appShort] $actionStr => $outcomeStr")
             history.add(
                 AgentHistoryStep(
                     stepNumber = step,
-                    app = tree.packageName.substringAfterLast('.').ifBlank { tree.packageName },
-                    actionsSummary = ranLabels.joinToString(" -> "),
-                    resultSummary = ranOutcomes.joinToString(", "),
+                    app = appShort,
+                    actionsSummary = actionStr,
+                    resultSummary = outcomeStr,
                 )
             )
             awaitUiQuiet(uiSeq.get(), minMs = 200L, maxMs = if (leftScreen) 1050L else 620L)
         }
 
-        finishSession("已达到最大步数 ($limit 步)", showPill = true)
+        finishSession("已达到最大步数 ($limit 步)", showPill = true, status = TaskRunStatus.STOPPED)
     }
 
     private data class StepOutcome(val ok: Boolean, val tag: String, val navigated: Boolean = false)
@@ -405,7 +422,32 @@ internal class CustomAgentRunner(
         else -> act.op
     }
 
-    private fun finishSession(reason: String, showPill: Boolean = true, completed: Boolean = false) {
+    private fun persistOnce(status: TaskRunStatus, finalMessage: String) {
+        if (!persisted.compareAndSet(false, true)) return
+        val elapsed = (SystemClock.elapsedRealtime() - startedMonoMs).coerceAtLeast(0L)
+        runCatching {
+            historyStore.record(
+                TaskRunRecord(
+                    id = startedWallMs,
+                    timestampMs = startedWallMs,
+                    task = task,
+                    modelSummary = channel.displaySummary(),
+                    status = status,
+                    finalMessage = finalMessage,
+                    durationMs = elapsed,
+                    steps = traceLines.toList(),
+                )
+            )
+        }
+    }
+
+    private fun finishSession(
+        reason: String,
+        showPill: Boolean = true,
+        completed: Boolean = false,
+        status: TaskRunStatus = if (completed) TaskRunStatus.COMPLETED else TaskRunStatus.STOPPED,
+    ) {
+        persistOnce(status, reason)
         main.post {
             if (!closed) {
                 owner.end(reason = reason, timedOut = showPill, accessDenied = false, customCompleted = completed)
@@ -414,6 +456,7 @@ internal class CustomAgentRunner(
     }
 
     override fun close() {
+        persistOnce(TaskRunStatus.STOPPED, "已停止")
         closed = true
         client.close()
         scope.cancel()

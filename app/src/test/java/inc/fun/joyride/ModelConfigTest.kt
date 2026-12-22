@@ -101,4 +101,44 @@ class ModelConfigTest {
         assertEquals(0, afterRemove.customChannels().size)
         assertEquals(OfficialProvider.DEEPSEEK.channelId, afterRemove.effectiveCustomChannel()?.id)
     }
+
+    @Test fun derivesModelsUrlForAllProviderFormats() {
+        val dsBare = OfficialProvider.DEEPSEEK.defaultChannel().copy(baseUrl = "https://api.deepseek.com")
+        assertEquals("https://api.deepseek.com/v1/models", dsBare.modelsUrl())
+
+        val dsV1 = OfficialProvider.DEEPSEEK.defaultChannel().copy(baseUrl = "https://api.deepseek.com/v1/")
+        assertEquals("https://api.deepseek.com/v1/models", dsV1.modelsUrl())
+
+        val dsFull = OfficialProvider.DEEPSEEK.defaultChannel()
+            .copy(baseUrl = "https://proxy.example.com/openai/v1/chat/completions")
+        assertEquals("https://proxy.example.com/openai/v1/models", dsFull.modelsUrl())
+
+        val claudeFull = OfficialProvider.CLAUDE.defaultChannel()
+            .copy(baseUrl = "https://api.anthropic.com/v1/messages")
+        assertEquals("https://api.anthropic.com/v1/models", claudeFull.modelsUrl())
+    }
+
+    @Test fun taskRunRecordRoundTripsAndCapsHistorySize() {
+        val sample = TaskRunRecord(
+            id = 1001L,
+            timestampMs = 1700000000000L,
+            task = "打开设置关闭蓝牙",
+            modelSummary = "DeepSeek · deepseek-chat (控件树)",
+            status = TaskRunStatus.COMPLETED,
+            finalMessage = "已关闭蓝牙",
+            durationMs = 2400L,
+            steps = listOf("#1 [launcher] open(设置) => opened(设置)", "#2 [done] 已关闭蓝牙"),
+        )
+        val restored = TaskRunRecord.fromJson(sample.toJson())
+        assertEquals(sample, restored)
+        assertTrue(restored.formatFullLog().contains("打开设置关闭蓝牙"))
+        assertTrue(restored.formatFullLog().contains("#1 [launcher]"))
+
+        var list = emptyList<TaskRunRecord>()
+        for (i in 1..25) {
+            list = TaskRunRecord.appendToList(list, sample.copy(id = i.toLong(), task = "task-$i"))
+        }
+        assertEquals(TaskRunRecord.MAX_RECORDS, list.size)
+        assertEquals("task-25", list.first().task)
+    }
 }

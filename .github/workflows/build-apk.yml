@@ -1,0 +1,72 @@
+name: Build and Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 37 and Build Tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests, lint, and assemble APK
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon
+
+      - name: Prepare APK release assets
+        run: |
+          mkdir -p release-assets
+          cp app/build/outputs/apk/debug/app-debug.apk release-assets/joyride-custom-models.apk
+          (cd release-assets && sha256sum joyride-custom-models.apk > joyride-custom-models.apk.sha256)
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: joyride-custom-models-apk
+          path: |
+            release-assets/joyride-custom-models.apk
+            release-assets/joyride-custom-models.apk.sha256
+
+      - name: Attach APK to GitHub Release (on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              release-assets/joyride-custom-models.apk \
+              release-assets/joyride-custom-models.apk.sha256 \
+              --clobber
+          else
+            gh release create "$TAG" \
+              release-assets/joyride-custom-models.apk \
+              release-assets/joyride-custom-models.apk.sha256 \
+              --title "Joyride Custom Models $TAG" \
+              --generate-notes
+          fi

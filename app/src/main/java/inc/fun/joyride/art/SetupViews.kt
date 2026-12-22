@@ -466,6 +466,7 @@ internal class HomeView(
     onModelClick: () -> Unit = {},
     private val onRunText: (String) -> Unit = {},
     private val onVoiceClick: () -> Unit = {},
+    private val onHistoryClick: () -> Unit = {},
 ) : FrameLayout(context) {
     private val art = context.illustration(SkyView.Scene.HOME)
     private val control = FrameLayout(context)
@@ -555,6 +556,21 @@ internal class HomeView(
         addView(sendButton, LinearLayout.LayoutParams(WRAP_CONTENT, context.dp(38)))
         visibility = GONE
     }
+    private val historyBadge = TextView(context).apply {
+        text = "记录"
+        textSize = 13f
+        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+        setTextColor(ink)
+        gravity = Gravity.CENTER
+        setPadding(context.dp(12), context.dp(9), context.dp(12), context.dp(9))
+        background = GradientDrawable().apply {
+            cornerRadius = context.dp(100).toFloat()
+            setColor(0xff16161c.toInt())
+            setStroke(1, 0xff2c2c38.toInt())
+        }
+        visibility = GONE
+        setOnClickListener { onHistoryClick() }
+    }
     private val menu = ImageButton(context).apply {
         setImageResource(R.drawable.more)
         setBackgroundResource(R.drawable.more_background)
@@ -597,7 +613,11 @@ internal class HomeView(
         addView(modelBadge, LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
             topMargin = context.dp(12)
             marginStart = context.dp(16)
-            marginEnd = context.dp(72)
+            marginEnd = context.dp(136)
+        })
+        addView(historyBadge, LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+            topMargin = context.dp(12)
+            marginEnd = context.dp(68)
         })
         addView(menu, LayoutParams(context.dp(48), context.dp(48), Gravity.TOP or Gravity.END).apply {
             topMargin = context.dp(8)
@@ -646,6 +666,7 @@ internal class HomeView(
         listening: Boolean,
     ) {
         modelBadge.visibility = if (showBadge) VISIBLE else GONE
+        historyBadge.visibility = if (showComposer) VISIBLE else GONE
         if (showBadge) modelBadge.text = "● $modelSummary ›"
         composer.visibility = if (showComposer) VISIBLE else GONE
         voiceButton.text = if (listening) "停止" else "语音"

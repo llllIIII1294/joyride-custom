@@ -155,6 +155,12 @@ internal class StreamingActionParser {
     }
 }
 
+/** Result of fetching available model IDs from /models. */
+sealed class ModelListResult {
+    data class Success(val models: List<String>, val latencyMs: Long) : ModelListResult()
+    data class Failure(val message: String) : ModelListResult()
+}
+
 /** High-speed OpenAI-compatible & Anthropic-native SSE streaming client for phone control. */
 internal class LlmAgentClient(private val channel: ModelChannel) : AutoCloseable {
     @Volatile private var closed = false
@@ -196,17 +202,49 @@ internal class LlmAgentClient(private val channel: ModelChannel) : AutoCloseable
         }
     }
 
-    private fun openConnection(endpoint: String, readTimeoutMs: Int): HttpURLConnection {
+    fun fetchModels(): ModelListResult {
+        val endpoint = channel.modelsUrl()
+        if (!endpoint.startsWith("http://", ignoreCase = true) && !endpoint.startsWith("https://", ignoreCase = true)) {
+            return ModelListResult.Failure("请先填写有效的 Base URL")
+        }
+        if (channel.apiKey.trim().isEmpty() && !channel.isLocalHost()) {
+            return ModelListResult.Failure("请先填写 API Key")
+        }
+        val started = System.nanoTime()
+        val conn = openConnection(endpoint, readTimeoutMs = 20_000, method = "GET")
+        return try {
+            val status = conn.responseCode
+            if (status !in 200..299) {
+                return ModelListResult.Failure(readErrorMessage(status, conn.errorStream))
+            }
+            val body = conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+            val ids = parseModelIds(body)
+            val ms = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+            if (ids.isEmpty()) ModelListResult.Failure("接口返回为空，请手动填写模型名")
+            else ModelListResult.Success(ids, ms)
+        } catch (e: Exception) {
+            ModelListResult.Failure(e.message ?: e.javaClass.simpleName)
+        } finally {
+            if (activeConnection === conn) activeConnection = null
+            conn.disconnect()
+        }
+    }
+
+    private fun openConnection(endpoint: String, readTimeoutMs: Int, method: String = "POST"): HttpURLConnection {
         if (closed) throw IOException("会话已取消")
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             useCaches = false
             connectTimeout = 15_000
             readTimeout = readTimeoutMs
-            requestMethod = "POST"
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Accept", "text/event-stream, application/json")
+            requestMethod = method
+            doOutput = method == "POST"
+            if (method == "POST") {
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Accept", "text/event-stream, application/json")
+            } else {
+                setRequestProperty("Accept", "application/json")
+            }
             setRequestProperty("User-Agent", "Joyride-Android/1")
             val key = channel.apiKey.trim()
             when (channel.apiFormat) {
@@ -532,6 +570,21 @@ Allowed operations (one JSON object per line):
                 StreamingActionParser.parseActionObject(item.toString())?.let(out::add)
             }
             return out
+        }
+
+        fun parseModelIds(body: String): List<String> {
+            val root = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+            val arr = root.optJSONArray("data") ?: root.optJSONArray("models") ?: return emptyList()
+            val seen = LinkedHashSet<String>()
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i)
+                val id = when {
+                    item != null -> item.optString("id").ifBlank { item.optString("name") }.removePrefix("models/").trim()
+                    else -> arr.optString(i).removePrefix("models/").trim()
+                }
+                if (id.isNotEmpty()) seen.add(id)
+            }
+            return seen.sorted()
         }
 
         fun readErrorMessage(status: Int, stream: InputStream?): String {

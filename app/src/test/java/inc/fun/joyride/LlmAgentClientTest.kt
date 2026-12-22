@@ -112,4 +112,14 @@ class LlmAgentClientTest {
         assertTrue(prompt.contains("sensitive"))
         assertTrue(prompt.contains("[2] Button \"登录\" id=login_btn click (500,760)"))
     }
+
+    @Test fun parsesModelListsFromOpenAiAnthropicAndGeminiShapes() {
+        val openAi = """{"data":[{"id":"deepseek-reasoner"},{"id":"deepseek-chat"},{"id":"deepseek-chat"}]}"""
+        assertEquals(listOf("deepseek-chat", "deepseek-reasoner"), LlmAgentClient.parseModelIds(openAi))
+
+        val gemini = """{"models":[{"name":"models/gemini-2.5-pro"},{"name":"models/gemini-2.5-flash"}]}"""
+        assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-pro"), LlmAgentClient.parseModelIds(gemini))
+
+        assertTrue(LlmAgentClient.parseModelIds("{}").isEmpty())
+    }
 }

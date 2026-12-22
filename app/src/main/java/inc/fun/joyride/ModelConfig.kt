@@ -155,6 +155,21 @@ data class ModelChannel(
         }
     }
 
+    fun modelsUrl(): String {
+        val raw = baseUrl.trim().trimEnd('/')
+        if (raw.isEmpty()) return ""
+        val lower = raw.lowercase()
+        val base = when {
+            lower.endsWith("/chat/completions") -> raw.dropLast("/chat/completions".length)
+            lower.endsWith("/messages") -> raw.dropLast("/messages".length)
+            lower.endsWith("/models") -> return raw
+            else -> raw
+        }.trimEnd('/')
+        val uri = runCatching { URI(base) }.getOrNull()
+        val path = uri?.path?.trimEnd('/').orEmpty()
+        return if (path.isEmpty()) "$base/v1/models" else "$base/models"
+    }
+
     fun validate(): String? {
         if (name.trim().isEmpty()) return "请填写渠道名称"
         val url = baseUrl.trim()

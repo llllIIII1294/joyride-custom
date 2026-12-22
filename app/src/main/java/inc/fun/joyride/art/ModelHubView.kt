@@ -6,8 +6,10 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -20,6 +22,7 @@ import inc.`fun`.joyride.OfficialProvider
 import inc.`fun`.joyride.R
 import inc.`fun`.joyride.skydive.ConnectionTestResult
 import inc.`fun`.joyride.skydive.LlmAgentClient
+import inc.`fun`.joyride.skydive.ModelListResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -561,7 +564,23 @@ internal object ChannelEditorDialog {
         }
         root.addView(toggleKey)
 
-        root.addView(fieldLabel("模型名称 (Model)"))
+        val modelHeader = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, context.dp(10), 0, context.dp(4))
+        }
+        modelHeader.addView(TextView(context).apply {
+            text = "模型名称 (Model)"
+            textSize = 13f
+            setTextColor(TEXT_SECONDARY)
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val fetchModelsBtn = TextView(context).apply {
+            text = "拉取列表 ›"
+            textSize = 13f
+            setTextColor(ACCENT_BLUE)
+        }
+        modelHeader.addView(fetchModelsBtn)
+        root.addView(modelHeader, MATCH_PARENT, WRAP_CONTENT)
         root.addView(modelInput, MATCH_PARENT, WRAP_CONTENT)
 
         root.addView(visionSwitch, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
@@ -603,6 +622,72 @@ internal object ChannelEditorDialog {
                 sendScreenshot = visionSwitch.isChecked,
                 maxSteps = steps.coerceIn(ModelChannel.MIN_STEPS, ModelChannel.MAX_STEPS),
             )
+        }
+
+        fun showModelPicker(allModels: List<String>) {
+            val box = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(8))
+            }
+            val search = styledInput("", "筛选模型名称…")
+            val filtered = ArrayList(allModels)
+            val adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, filtered)
+            val listView = ListView(context).apply {
+                this.adapter = adapter
+                dividerHeight = 1
+            }
+            search.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val q = s?.toString()?.trim()?.lowercase().orEmpty()
+                    filtered.clear()
+                    if (q.isEmpty()) filtered.addAll(allModels)
+                    else filtered.addAll(allModels.filter { it.lowercase().contains(q) })
+                    adapter.notifyDataSetChanged()
+                }
+            })
+            box.addView(search, MATCH_PARENT, WRAP_CONTENT)
+            box.addView(listView, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(340)).apply {
+                topMargin = context.dp(10)
+            })
+            val picker = AlertDialog.Builder(context)
+                .setTitle("选择模型（共 ${allModels.size} 个）")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .create()
+            listView.setOnItemClickListener { _, _, position, _ ->
+                val picked = filtered.getOrNull(position) ?: return@setOnItemClickListener
+                modelInput.setText(picked)
+                modelInput.setSelection(picked.length)
+                picker.dismiss()
+            }
+            picker.show()
+        }
+
+        fetchModelsBtn.setOnClickListener {
+            val candidate = buildChannel()
+            fetchModelsBtn.isEnabled = false
+            fetchModelsBtn.text = "拉取中…"
+            testResultView.visibility = View.VISIBLE
+            testResultView.setTextColor(TEXT_SECONDARY)
+            testResultView.text = "正在拉取 ${candidate.modelsUrl()} …"
+            scope.launch {
+                val res = withContext(Dispatchers.IO) { LlmAgentClient(candidate).use { it.fetchModels() } }
+                fetchModelsBtn.isEnabled = true
+                fetchModelsBtn.text = "拉取列表 ›"
+                when (res) {
+                    is ModelListResult.Success -> {
+                        testResultView.setTextColor(DOT_GREEN)
+                        testResultView.text = "拉取成功，共 ${res.models.size} 个模型 (${res.latencyMs} ms)"
+                        showModelPicker(res.models)
+                    }
+                    is ModelListResult.Failure -> {
+                        testResultView.setTextColor(0xffff6b6b.toInt())
+                        testResultView.text = "拉取失败：${res.message}"
+                    }
+                }
+            }
         }
 
         testButton.setOnClickListener {

@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
     private enum class Page { WELCOME, SIGN_IN, MODELS, ACCESS, HOME }
     private val login by lazy { ChatLogin(applicationContext) }
     private val models by lazy { ModelConfigStore(applicationContext) }
+    private val historyStore by lazy { TaskHistoryStore(applicationContext) }
     private val setup by lazy { getSharedPreferences("setup", MODE_PRIVATE) }
     private val live get() = SkydiveForeground.active != null
     private val connected get() = SkydiveWindows.instance != null
@@ -206,6 +207,7 @@ class MainActivity : ComponentActivity() {
                 onModelClick = { openModelsPage(fromHome = true) },
                 onRunText = { task -> startCustomTask(task) },
                 onVoiceClick = { requestVoiceTaskInput(autoRun = true) },
+                onHistoryClick = ::openTaskHistory,
             )
         }
         pages.addView(screen, MATCH_PARENT, MATCH_PARENT)
@@ -242,6 +244,22 @@ class MainActivity : ComponentActivity() {
                 models.removeCustomChannel(channel.id)
                 refresh()
             }) else null,
+        )
+    }
+
+    private fun openTaskHistory() {
+        dialog?.dismiss()
+        dialog = TaskHistoryDialog.show(
+            context = this,
+            records = historyStore.loadAll(),
+            onRerun = { task ->
+                (current as? HomeView)?.setTaskText(task)
+                startCustomTask(task)
+            },
+            onClear = {
+                historyStore.clear()
+                Toast.makeText(this, "任务记录已清空", Toast.LENGTH_SHORT).show()
+            },
         )
     }
 
@@ -669,6 +687,10 @@ class MainActivity : ComponentActivity() {
         }
         options.menu.add(R.string.menu_models).setOnMenuItemClickListener {
             openModelsPage(fromHome = true)
+            true
+        }
+        options.menu.add(R.string.menu_history).setOnMenuItemClickListener {
+            openTaskHistory()
             true
         }
         options.menu.add(R.string.add_widget).setOnMenuItemClickListener {

@@ -96,7 +96,11 @@ class SkydiveForeground : android.app.Service() {
         registerReceiver(locked, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
         try {
             screen = ax.getSystemService(WindowManager::class.java)!!.maximumWindowMetrics.bounds
-            controls = SkydiveOverlays(ax, timing.getJSONObject("overlay").getLong("announcementMs"))
+            controls = SkydiveOverlays(
+                ax = ax,
+                announcementMs = timing.getJSONObject("overlay").getLong("announcementMs"),
+                onStop = if (customMode) ({ end("已手动停止", timedOut = true) }) else null,
+            )
             gesture = SkydiveGesture(ax, screen, controls!!, timing.getJSONObject("input").getLong("skydiveHoldMs"))
             MainActivity.update(if (customMode) "${customChannel!!.name} 执行中…" else getString(R.string.connecting))
             StartWidget.refresh(this)
