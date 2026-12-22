@@ -22,13 +22,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK 37 and Build Tools
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
+          SDK_BIN="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)"
+          echo "Using sdkmanager: $SDK_BIN"
+          yes | "$SDK_BIN" --licenses >/dev/null 2>&1 || true
+          "$SDK_BIN" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
 
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4

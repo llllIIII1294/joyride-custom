@@ -141,4 +141,28 @@ class ModelConfigTest {
         assertEquals(TaskRunRecord.MAX_RECORDS, list.size)
         assertEquals("task-25", list.first().task)
     }
+
+    @Test fun doubaoWorkBuddyAndOpenRouterEndpointsAndPkceWork() {
+        val doubao = OfficialProvider.DOUBAO.defaultChannel().copy(apiKey = "ark-key")
+        assertEquals("https://ark.cn-beijing.volces.com/api/v3/chat/completions", doubao.endpointUrl())
+        assertEquals("https://ark.cn-beijing.volces.com/api/v3/models", doubao.modelsUrl())
+
+        val doubaoCoding = doubao.copy(baseUrl = OfficialProvider.DOUBAO.endpointPresets[1].baseUrl)
+        assertEquals("https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions", doubaoCoding.endpointUrl())
+
+        val tokenHub = OfficialProvider.WORKBUDDY_TOKENHUB.defaultChannel().copy(apiKey = "th-key")
+        assertEquals("https://tokenhub.tencentmaas.com/v1/chat/completions", tokenHub.endpointUrl())
+        assertEquals("https://tokenhub.tencentmaas.com/v1/models", tokenHub.modelsUrl())
+
+        // RFC 7636 known test vector: SHA-256("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+        assertEquals(
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            OpenRouterLogin.sha256Base64Url("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+        )
+        val authUrl = OpenRouterLogin.buildAuthorizeUrl("http://127.0.0.1:43210/callback", "chal123", "st456")
+        assertTrue(authUrl.startsWith("https://openrouter.ai/auth?"))
+        assertTrue(authUrl.contains("code_challenge=chal123"))
+        assertTrue(authUrl.contains("code_challenge_method=S256"))
+        assertTrue(authUrl.contains("state=st456"))
+    }
 }

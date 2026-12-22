@@ -197,6 +197,7 @@ class MainActivity : ComponentActivity() {
                 },
                 onChatGptLogin = ::signIn,
                 onChatGptManage = ::showChatGptOptions,
+                onOpenRouterLogin = ::signInOpenRouter,
             )
             Page.ACCESS -> SetupView(this, true, ::goBack, ::enableAccess, ::skip)
             Page.HOME -> HomeView(
@@ -244,6 +245,7 @@ class MainActivity : ComponentActivity() {
                 models.removeCustomChannel(channel.id)
                 refresh()
             }) else null,
+            onBrowserOAuth = if (provider == OfficialProvider.OPENROUTER) ::signInOpenRouter else null,
         )
     }
 
@@ -353,7 +355,12 @@ class MainActivity : ComponentActivity() {
 
         when (val view = current) {
             is ModelHubView -> {
-                view.render(hub, chatSignedIn = login.signedIn, chatSigningIn = signing || finishingLogin)
+                view.render(
+                    hub,
+                    chatSignedIn = login.signedIn,
+                    chatSigningIn = signing || finishingLogin,
+                    openRouterSigningIn = openRouterSigning,
+                )
             }
             is SetupView -> if (page == Page.SIGN_IN) {
                 val title = "选择模型或登录方式"
@@ -363,13 +370,13 @@ class MainActivity : ComponentActivity() {
                     "请在浏览器中完成 ChatGPT 登录，然后返回此处。",
                     if (browserUrl == null) "正在打开登录页…" else "继续 ChatGPT 登录",
                     busy = browserUrl == null,
-                    secondaryLabel = "改用 DeepSeek / 自定义模型",
+                    secondaryLabel = "改用 DeepSeek / 豆包 / 自定义模型",
                     secondaryAction = { openModelsPage(fromHome = false) },
                 )
                 else view.show(
                     title = title,
-                    body = signInError ?: "支持 DeepSeek、GPT、Gemini、Claude、自定义中转（反重力 / WorkBuddy 等），也保留原版 ChatGPT 登录。",
-                    button = if (ready) "继续（${hub.activeSummary(login.signedIn)}）" else "配置模型（DeepSeek / 自定义）",
+                    body = signInError ?: "支持 DeepSeek、豆包（火山方舟套餐）、WorkBuddy（腾讯 TokenHub）、OpenRouter 一键登录、GPT、Gemini、Claude，也保留 ChatGPT 登录。",
+                    button = if (ready) "继续（${hub.activeSummary(login.signedIn)}）" else "登录 / 配置模型（DeepSeek / 豆包等）",
                     secondaryLabel = if (ready) "管理 / 切换模型渠道" else "使用 ChatGPT 账号登录",
                     secondaryAction = {
                         if (ready) openModelsPage(fromHome = false) else signIn()
@@ -834,6 +841,72 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    private fun signInOpenRouter() {
+        if (openRouterSigning || signing) {
+            browserUrl?.let {
+                runCatching { openSignIn(it) }
+            }
+            return
+        }
+        openRouterSigning = true
+        refresh()
+        val app = applicationContext
+        val auth = OpenRouterLogin(app)
+        val service = Intent(app, SignInService::class.java)
+        fun finishCallback() {
+            if (cancelCallback == null) return
+            cancelCallback = null
+            browserUrl = null
+            app.stopService(service)
+        }
+        loginScope.launch {
+            val result = runCatching {
+                auth.login(
+                    openBrowser = { uri, cancel ->
+                        withContext(Dispatchers.Main) {
+                            val activity = awaitActivity()
+                            activity.startForegroundService(service)
+                            cancelCallback = cancel
+                            browserUrl = uri
+                            activity.openSignIn(uri)
+                        }
+                    },
+                    awaitReturn = {
+                        withContext(Dispatchers.Main) {
+                            finishCallback()
+                            visible.value?.refresh()
+                            awaitActivity()
+                            Unit
+                        }
+                    },
+                )
+            }
+            withContext(Dispatchers.Main) {
+                finishCallback()
+                openRouterSigning = false
+                result.onSuccess { apiKey ->
+                    val existing = models.load().channelById(OfficialProvider.OPENROUTER.channelId)
+                        ?: OfficialProvider.OPENROUTER.defaultChannel()
+                    models.upsertChannel(existing.copy(apiKey = apiKey), activate = true)
+                    accessDenied = false
+                    message = ""
+                    Toast.makeText(this@MainActivity, "OpenRouter 登录成功并已启用", Toast.LENGTH_SHORT).show()
+                }.onFailure { failure ->
+                    val reason = when (failure) {
+                        is ActivityNotFoundException -> "未找到系统浏览器"
+                        is OpenRouterLogin.Denied -> "已取消 OpenRouter 登录"
+                        is UnknownHostException -> "无法连接 OpenRouter，请检查网络"
+                        is TimeoutCancellationException, is java.net.SocketTimeoutException -> "登录超时，请重试"
+                        is OpenRouterLogin.ExchangeFailed -> "OpenRouter 授权失败 (HTTP ${failure.status})"
+                        else -> "OpenRouter 登录失败：${failure.message ?: failure.javaClass.simpleName}"
+                    }
+                    Toast.makeText(this@MainActivity, reason, Toast.LENGTH_LONG).show()
+                }
+                visible.value?.refresh()
+            }
+        }
+    }
+
     override fun onDestroy() {
         voiceInput?.cancel()
         dialog?.dismiss()
@@ -857,6 +930,7 @@ class MainActivity : ComponentActivity() {
 
         private var finishingLogin = false
         private var signing = false
+        private var openRouterSigning = false
         private var browserUrl: Uri? = null
         private var cancelCallback: (() -> Unit)? = null
         private var signInError: String? = null

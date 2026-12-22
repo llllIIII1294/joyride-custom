@@ -1,6 +1,7 @@
 package inc.`fun`.joyride.art
 
 import android.app.AlertDialog
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -44,9 +45,9 @@ private const val INPUT_BG = 0xff1f1f26.toInt()
 
 /**
  * Grouped "模型" (Models) management screen modeled on a clean channel hub:
- * - 官方 (DeepSeek / OpenAI / Gemini / Claude)
- * - 订阅 (ChatGPT Skydive browser OAuth)
- * - 自定义 (+ 添加渠道 for OpenAI / Anthropic compatible gateways such as Antigravity / WorkBuddy / Ollama)
+ * - 官方 / 套餐 API (DeepSeek / 豆包火山方舟 / WorkBuddy 腾讯 TokenHub / OpenAI / Gemini / Claude)
+ * - 订阅 / 一键登录 (ChatGPT Skydive OAuth + OpenRouter PKCE OAuth)
+ * - 自定义 (+ 添加渠道 for OpenAI / Anthropic compatible gateways)
  */
 internal class ModelHubView(
     context: Context,
@@ -58,6 +59,7 @@ internal class ModelHubView(
     private val onActivateChannel: (String) -> Unit,
     private val onChatGptLogin: () -> Unit,
     private val onChatGptManage: () -> Unit,
+    private val onOpenRouterLogin: () -> Unit,
 ) : LinearLayout(context) {
     private val content = LinearLayout(context).apply {
         orientation = VERTICAL
@@ -130,12 +132,17 @@ internal class ModelHubView(
         addView(content, MATCH_PARENT, WRAP_CONTENT)
     }
 
-    fun render(state: ModelHubState, chatSignedIn: Boolean, chatSigningIn: Boolean) {
+    fun render(
+        state: ModelHubState,
+        chatSignedIn: Boolean,
+        chatSigningIn: Boolean,
+        openRouterSigningIn: Boolean = false,
+    ) {
         val ready = state.hasAnyReadyEngine(chatSignedIn)
         activeSummaryView.text = if (ready) {
             "当前生效：${state.activeSummary(chatSignedIn)}"
         } else {
-            "请任选下方渠道完成配置或登录（如 DeepSeek、GPT、Gemini、Claude 或自定义中转）"
+            "请任选下方渠道登录或配置（支持 DeepSeek、豆包、WorkBuddy 套餐、OpenRouter 一键登录等）"
         }
         continueButton.isEnabled = ready
         continueButton.alpha = if (ready) 1f else 0.45f
@@ -143,40 +150,8 @@ internal class ModelHubView(
 
         listContainer.removeAllViews()
 
-        // Section 1: 官方
-        listContainer.addView(sectionHeader("官方"))
-        val officialCard = cardContainer()
-        val officials = state.officialChannels()
-        officials.forEachIndexed { idx, channel ->
-            val provider = OfficialProvider.fromChannelId(channel.id)
-            val configured = channel.isConfigured()
-            val active = configured && !state.isSkydiveActive() && state.activeChannelId == channel.id
-            val sub = if (configured) {
-                val mode = if (channel.sendScreenshot) "视觉" else "控件树"
-                "${if (active) "使用中 · " else "已配置 · "}${channel.model} ($mode)"
-            } else {
-                provider?.subtitle ?: "点击填入 API Key"
-            }
-            officialCard.addView(
-                providerRow(
-                    badge = channel.badge,
-                    title = channel.name,
-                    subtitle = sub,
-                    connected = configured,
-                    active = active,
-                    actionPill = null,
-                    onRowClick = { onOpenChannel(channel, provider) },
-                    onQuickSelect = if (configured && !active) ({ onActivateChannel(channel.id) }) else null,
-                )
-            )
-            if (idx < officials.lastIndex) officialCard.addView(divider())
-        }
-        listContainer.addView(officialCard, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-            bottomMargin = context.dp(18)
-        })
-
-        // Section 2: 订阅
-        listContainer.addView(sectionHeader("订阅"))
+        // Section 1: 订阅 / 浏览器一键登录
+        listContainer.addView(sectionHeader("订阅与一键登录"))
         val subCard = cardContainer()
         val skydiveActive = chatSignedIn && state.isSkydiveActive()
         val chatSub = when {
@@ -201,7 +176,66 @@ internal class ModelHubView(
                 }) else null,
             )
         )
+        subCard.addView(divider())
+        val orChannel = state.channelById(OfficialProvider.OPENROUTER.channelId)
+            ?: OfficialProvider.OPENROUTER.defaultChannel()
+        val orConfigured = orChannel.isConfigured()
+        val orActive = orConfigured && !state.isSkydiveActive() && state.activeChannelId == orChannel.id
+        val orSub = when {
+            openRouterSigningIn -> "正在浏览器授权 OpenRouter…"
+            orConfigured -> "${if (orActive) "使用中 · " else "已登录 · "}${orChannel.model}"
+            else -> "官方 OAuth 一键登录 · 聚合 DeepSeek / Claude / GPT / Gemini"
+        }
+        subCard.addView(
+            providerRow(
+                badge = "R",
+                title = "OpenRouter",
+                subtitle = orSub,
+                connected = orConfigured,
+                active = orActive,
+                actionPill = if (orConfigured) null else (if (openRouterSigningIn) "登录中" else "登录"),
+                onRowClick = {
+                    if (orConfigured) onOpenChannel(orChannel, OfficialProvider.OPENROUTER)
+                    else onOpenRouterLogin()
+                },
+                onQuickSelect = if (orConfigured && !orActive) ({
+                    onActivateChannel(orChannel.id)
+                }) else null,
+            )
+        )
         listContainer.addView(subCard, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            bottomMargin = context.dp(18)
+        })
+
+        // Section 2: 官方 / 套餐 API
+        listContainer.addView(sectionHeader("官方与套餐 API"))
+        val officialCard = cardContainer()
+        val apiOfficials = state.officialChannels().filter { it.id != OfficialProvider.OPENROUTER.channelId }
+        apiOfficials.forEachIndexed { idx, channel ->
+            val provider = OfficialProvider.fromChannelId(channel.id)
+            val configured = channel.isConfigured()
+            val active = configured && !state.isSkydiveActive() && state.activeChannelId == channel.id
+            val sub = if (configured) {
+                val mode = if (channel.sendScreenshot) "视觉" else "控件树"
+                "${if (active) "使用中 · " else "已配置 · "}${channel.model} ($mode)"
+            } else {
+                provider?.subtitle ?: "点击填入 API Key"
+            }
+            officialCard.addView(
+                providerRow(
+                    badge = channel.badge,
+                    title = channel.name,
+                    subtitle = sub,
+                    connected = configured,
+                    active = active,
+                    actionPill = if (configured) null else "配置",
+                    onRowClick = { onOpenChannel(channel, provider) },
+                    onQuickSelect = if (configured && !active) ({ onActivateChannel(channel.id) }) else null,
+                )
+            )
+            if (idx < apiOfficials.lastIndex) officialCard.addView(divider())
+        }
+        listContainer.addView(officialCard, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             bottomMargin = context.dp(18)
         })
 
@@ -388,6 +422,7 @@ internal object ChannelEditorDialog {
         onOpenUrl: (Uri) -> Unit,
         onSave: (ModelChannel) -> Unit,
         onDelete: (() -> Unit)? = null,
+        onBrowserOAuth: (() -> Unit)? = null,
     ): AlertDialog {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val scroll = ScrollView(context)
@@ -421,7 +456,7 @@ internal object ChannelEditorDialog {
         val nameInput = styledInput(initial.name, "例如：反重力代理 / WorkBuddy / 硅基流动")
         val urlInput = styledInput(initial.baseUrl, "https://api.deepseek.com/v1")
         val keyInput = styledInput(initial.apiKey, "sk-...", password = true)
-        val modelInput = styledInput(initial.model, "例如：deepseek-chat / gpt-4o / claude-sonnet-4-5")
+        val modelInput = styledInput(initial.model, "例如：deepseek-chat / doubao-seed-2.0-lite")
         val stepsInput = styledInput(initial.maxSteps.toString(), "25").apply {
             inputType = InputType.TYPE_CLASS_NUMBER
         }
@@ -456,10 +491,59 @@ internal object ChannelEditorDialog {
         anthropicFormatBtn.setOnClickListener { selectedFormat = ApiFormat.ANTHROPIC; refreshFormatButtons() }
         refreshFormatButtons()
 
+        lateinit var dialogRef: AlertDialog
+
+        if (provider?.supportsBrowserOAuth == true && onBrowserOAuth != null) {
+            val oauthBtn = Button(context).apply {
+                text = if (initial.apiKey.isNotBlank()) "重新通过浏览器一键登录 ${provider.title}" else "浏览器一键登录 ${provider.title}（自动填 Key）"
+                isAllCaps = false
+                textSize = 14f
+                typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+                stateListAnimator = null
+                setTextColor(Color.WHITE)
+                background = rounded(ACCENT_BLUE, context.dp(12))
+                setOnClickListener {
+                    dialogRef.dismiss()
+                    onBrowserOAuth()
+                }
+            }
+            root.addView(oauthBtn, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(46)).apply {
+                bottomMargin = context.dp(8)
+            })
+        }
+
+        if (provider != null && provider.endpointPresets.isNotEmpty()) {
+            root.addView(fieldLabel("套餐 / 接入模式（一键切换地址）"))
+            val row = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+            val strip = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            for (ep in provider.endpointPresets) {
+                val chip = TextView(context).apply {
+                    text = ep.label
+                    textSize = 12f
+                    setTextColor(ACCENT_BLUE)
+                    setPadding(context.dp(12), context.dp(7), context.dp(12), context.dp(7))
+                    background = rounded(0xff142235.toInt(), context.dp(100), 0xff254973.toInt())
+                    setOnClickListener {
+                        urlInput.setText(ep.baseUrl)
+                        modelInput.setText(ep.suggestedModel)
+                        selectedFormat = ep.apiFormat
+                        refreshFormatButtons()
+                    }
+                }
+                strip.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                    marginEnd = context.dp(8)
+                })
+            }
+            row.addView(strip)
+            root.addView(row, MATCH_PARENT, WRAP_CONTENT)
+        }
+
         // Quick template bar for custom channels or model chips for official providers
         if (!initial.official) {
             root.addView(fieldLabel("快捷模板（一键填充）"))
             val templates = listOf(
+                Triple("豆包 Coding Plan", "https://ark.cn-beijing.volces.com/api/coding/v3", "ark-code-latest" to true),
+                Triple("腾讯 TokenHub", "https://tokenhub.tencentmaas.com/v1", "deepseek-v3" to false),
                 Triple("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat" to false),
                 Triple("硅基流动", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3" to false),
                 Triple("OpenRouter", "https://openrouter.ai/api/v1", "google/gemini-2.5-flash" to true),
@@ -534,6 +618,22 @@ internal object ChannelEditorDialog {
             textSize = 13f
             setTextColor(TEXT_SECONDARY)
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        keyHeader.addView(TextView(context).apply {
+            text = "粘贴"
+            textSize = 13f
+            setTextColor(ACCENT_BLUE)
+            setPadding(context.dp(8), 0, context.dp(12), 0)
+            setOnClickListener {
+                val cm = context.getSystemService(ClipboardManager::class.java)
+                val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                if (clip.isNotEmpty()) {
+                    keyInput.setText(clip)
+                    keyInput.setSelection(clip.length)
+                } else {
+                    Toast.makeText(context, "剪贴板为空", Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
         if (provider != null && provider.consoleUrl.isNotEmpty()) {
             keyHeader.addView(TextView(context).apply {
                 text = "去官网获取 Key ›"
@@ -728,6 +828,7 @@ internal object ChannelEditorDialog {
             builder.setNeutralButton("删除渠道") { _, _ -> onDelete() }
         }
         val dialog = builder.create()
+        dialogRef = dialog
         dialog.setOnDismissListener { scope.cancel() }
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {

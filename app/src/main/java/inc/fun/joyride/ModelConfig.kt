@@ -25,6 +25,13 @@ enum class ApiFormat(val wire: String, val label: String) {
     }
 }
 
+data class EndpointPreset(
+    val label: String,
+    val baseUrl: String,
+    val suggestedModel: String,
+    val apiFormat: ApiFormat = ApiFormat.OPENAI,
+)
+
 enum class OfficialProvider(
     val channelId: String,
     val badge: String,
@@ -36,18 +43,59 @@ enum class OfficialProvider(
     val apiFormat: ApiFormat,
     val defaultVision: Boolean,
     val consoleUrl: String,
+    val endpointPresets: List<EndpointPreset> = emptyList(),
+    val supportsBrowserOAuth: Boolean = false,
 ) {
     DEEPSEEK(
         channelId = "official_deepseek",
         badge = "D",
         title = "DeepSeek",
-        subtitle = "官方 API · 纯文本控件树控屏",
+        subtitle = "官方 API · 纯文本控件树极速控屏",
         defaultBaseUrl = "https://api.deepseek.com/v1",
         defaultModel = "deepseek-chat",
         suggestedModels = listOf("deepseek-chat", "deepseek-reasoner"),
         apiFormat = ApiFormat.OPENAI,
         defaultVision = false,
         consoleUrl = "https://platform.deepseek.com/api_keys",
+    ),
+    DOUBAO(
+        channelId = "official_doubao",
+        badge = "豆",
+        title = "豆包 (火山方舟)",
+        subtitle = "支持 Coding Plan 套餐 & 按量 API · 视觉",
+        defaultBaseUrl = "https://ark.cn-beijing.volces.com/api/v3",
+        defaultModel = "doubao-seed-2.0-lite",
+        suggestedModels = listOf(
+            "doubao-seed-2.0-lite",
+            "doubao-seed-2.0-mini",
+            "doubao-seed-2.0-pro",
+            "doubao-seed-evolving",
+            "ark-code-latest",
+            "doubao-seed-2.1-pro",
+        ),
+        apiFormat = ApiFormat.OPENAI,
+        defaultVision = true,
+        consoleUrl = "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey",
+        endpointPresets = listOf(
+            EndpointPreset("按量 API (v3)", "https://ark.cn-beijing.volces.com/api/v3", "doubao-seed-2.0-lite"),
+            EndpointPreset("Coding Plan 套餐", "https://ark.cn-beijing.volces.com/api/coding/v3", "ark-code-latest"),
+        ),
+    ),
+    WORKBUDDY_TOKENHUB(
+        channelId = "official_workbuddy_tokenhub",
+        badge = "W",
+        title = "WorkBuddy / 腾讯 TokenHub",
+        subtitle = "腾讯云 Token Plan 套餐 · 混元 / DeepSeek 等",
+        defaultBaseUrl = "https://tokenhub.tencentmaas.com/v1",
+        defaultModel = "deepseek-v3",
+        suggestedModels = listOf("deepseek-v3", "deepseek-r1", "hunyuan-turbos-latest", "hunyuan-t1-latest"),
+        apiFormat = ApiFormat.OPENAI,
+        defaultVision = false,
+        consoleUrl = "https://console.cloud.tencent.com/tokenhub",
+        endpointPresets = listOf(
+            EndpointPreset("国内 TokenHub", "https://tokenhub.tencentmaas.com/v1", "deepseek-v3"),
+            EndpointPreset("国际版 TokenHub", "https://tokenhub-intl.tencentcloudmaas.com/v1", "deepseek-v3"),
+        ),
     ),
     OPENAI(
         channelId = "official_openai",
@@ -84,6 +132,25 @@ enum class OfficialProvider(
         apiFormat = ApiFormat.ANTHROPIC,
         defaultVision = true,
         consoleUrl = "https://console.anthropic.com/settings/keys",
+    ),
+    OPENROUTER(
+        channelId = "official_openrouter",
+        badge = "R",
+        title = "OpenRouter",
+        subtitle = "官方浏览器一键登录 · 全模型聚合",
+        defaultBaseUrl = "https://openrouter.ai/api/v1",
+        defaultModel = "deepseek/deepseek-chat-v3-0324",
+        suggestedModels = listOf(
+            "deepseek/deepseek-chat-v3-0324",
+            "google/gemini-2.5-flash",
+            "openai/gpt-4o-mini",
+            "anthropic/claude-sonnet-4",
+            "bytedance/ui-tars-1.5-7b",
+        ),
+        apiFormat = ApiFormat.OPENAI,
+        defaultVision = true,
+        consoleUrl = "https://openrouter.ai/keys",
+        supportsBrowserOAuth = true,
     );
 
     fun defaultChannel(): ModelChannel = ModelChannel(
