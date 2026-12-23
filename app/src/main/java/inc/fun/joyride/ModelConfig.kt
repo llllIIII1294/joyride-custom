@@ -26,10 +26,10 @@ enum class ProviderCategory(val title: String, val subtitle: String) {
 
 enum class ApiFormat(val wire: String, val label: String, val shortLabel: String) {
     OPENAI("openai", "OpenAI 兼容 (/chat/completions)", "OpenAI 兼容"),
-    ANTHROPIC("anthropic", "Anthropic 原生 (/messages)", "Anthropic"),
-    GEMINI_LIVE("gemini_live", "Gemini Live (实时音视频 WS)", "Gemini Live"),
-    OPENAI_LIVE("openai_live", "OpenAI GPT-Live (WebRTC)", "GPT-Live"),
-    QWEN_LIVE("qwen_live", "通义千问 Omni (实时音视频 WS)", "Qwen Live");
+    ANTHROPIC("anthropic", "Anthropic 原生 (/messages)", "Anthropic 原生"),
+    GEMINI_LIVE("gemini_live", "Gemini Live (实时音视频 WS)", "Gemini 实时"),
+    OPENAI_LIVE("openai_live", "OpenAI GPT-Live (WebRTC)", "GPT 实时"),
+    QWEN_LIVE("qwen_live", "通义千问 Omni (实时音视频 WS)", "通义实时");
 
     fun isLiveStream(): Boolean =
         this == GEMINI_LIVE || this == OPENAI_LIVE || this == QWEN_LIVE
@@ -529,7 +529,7 @@ data class ModelChannel(
             return "请填写模型名称"
         }
         if (apiKey.trim().isEmpty() && !isLocalHost()) {
-            return "请填写 API Key（仅本地/局域网服务可留空）"
+            return "请填写 API 密钥（仅本地/局域网服务可留空）"
         }
         if (!isLiveStream() && maxSteps !in MIN_STEPS..MAX_STEPS) {
             return "最大步数需在 $MIN_STEPS 到 $MAX_STEPS 之间"

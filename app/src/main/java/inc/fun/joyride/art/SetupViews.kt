@@ -13,7 +13,6 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.text.LineBreaker
 import android.media.AudioManager
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -32,11 +31,6 @@ import android.widget.*
 import androidx.core.net.toUri
 import inc.`fun`.joyride.AccessGuide
 import inc.`fun`.joyride.R
-import kotlin.math.roundToInt
-
-internal fun Context.dp(value: Int) = (resources.displayMetrics.density * value).roundToInt()
-private val ink = 0xffe6e6e6.toInt()
-private val muted = 0xffa1a1a6.toInt()
 
 // MainActivity already accounts for the system bars and display cutout.
 private fun View.setPagePadding(top: Int = 0) {
@@ -45,51 +39,12 @@ private fun View.setPagePadding(top: Int = 0) {
 }
 
 private fun Context.label(words: CharSequence, size: Int = 15, color: Int = muted, weight: Int = 500) =
-    TextView(this).apply {
-        text = words
-        textSize = size.toFloat()
-        gravity = Gravity.CENTER
-        includeFontPadding = false
-        setTextColor(color)
-        setLineSpacing(dp(2).toFloat(), 1f)
-        typeface = Typeface.create(Typeface.DEFAULT, weight, false)
-        breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
-    }
+    joyrideLabel(words, size, color, weight)
 
-private fun Context.title(words: CharSequence) = label(words, 24, ink).apply {
-    letterSpacing = -.008f
-    isAccessibilityHeading = true
-    minimumHeight = lineHeight
-}
+private fun Context.title(words: CharSequence) = joyrideTitle(words)
 
 private fun Context.pill(words: String, primary: Boolean = true, tap: () -> Unit) =
-    object : Button(this) {
-        override fun setPressed(pressed: Boolean) {
-            super.setPressed(pressed)
-            val scale = if (pressed) .97f else 1f
-            animate().scaleX(scale).scaleY(scale).alpha(if (pressed) .85f else 1f)
-                .setInterpolator(if (pressed) null else OvershootInterpolator())
-                .setDuration(if (pressed) 80 else 200).start()
-        }
-    }.apply {
-        text = words
-        isAllCaps = false
-        textSize = 17f
-        letterSpacing = 0f
-        includeFontPadding = false
-        gravity = Gravity.CENTER
-        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-        minimumHeight = dp(60)
-        setPadding(dp(16), dp(12), dp(16), dp(12))
-        filterTouchesWhenObscured = true
-        stateListAnimator = null
-        setTextColor(if (primary) Color.BLACK else ink)
-        background = GradientDrawable().apply {
-            cornerRadius = dp(100).toFloat()
-            setColor(if (primary) Color.WHITE else 0xff262626.toInt())
-        }
-        setOnClickListener { tap() }
-    }
+    joyridePill(words, primary, tap)
 
 private fun Context.supportsArt() =
     getSystemService(ActivityManager::class.java)!!.deviceConfigurationInfo.reqGlEsVersion >= 0x30000
@@ -393,7 +348,7 @@ private class SkydiveAccessView(context: Context, switch: () -> Unit) :
     private val title = context.title("")
     private val detail = context.label("").apply {
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-        setLinkTextColor(0xff67b3ff.toInt())
+        setLinkTextColor(link)
         movementMethod = LinkMovementMethod.getInstance()
     }
     private val action = context.pill(context.getString(R.string.switch_account), tap = switch)
@@ -481,11 +436,7 @@ internal class HomeView(
         ellipsize = TextUtils.TruncateAt.END
         gravity = Gravity.CENTER_VERTICAL
         setPadding(context.dp(14), context.dp(9), context.dp(14), context.dp(9))
-        background = GradientDrawable().apply {
-            cornerRadius = context.dp(100).toFloat()
-            setColor(0xff16161c.toInt())
-            setStroke(1, 0xff2c2c38.toInt())
-        }
+        background = context.panelSurface(100)
         visibility = GONE
         setOnClickListener { onModelClick() }
     }
@@ -737,7 +688,7 @@ internal class HomeView(
         menu.visibility = if (pending) INVISIBLE else VISIBLE
         if (addWidget != null && !live && !pending && message.isEmpty()) {
             status.setText(R.string.add_widget)
-            status.setTextColor(0xff67b3ff.toInt())
+            status.setTextColor(link)
             status.minimumHeight = context.dp(48)
             status.setOnClickListener { addWidget() }
             status.isFocusable = true
