@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.text.Editable
 import android.text.InputType
@@ -32,19 +31,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val CARD_BG = 0xff16161b.toInt()
-private const val CARD_STROKE = 0xff272730.toInt()
-private const val BADGE_BG = 0xff252530.toInt()
-private const val DIVIDER_COLOR = 0xff24242c.toInt()
-private const val TEXT_PRIMARY = 0xfff2f2f7.toInt()
-private const val TEXT_SECONDARY = 0xff9d9da8.toInt()
-private const val TEXT_HINT = 0xff6e6e7a.toInt()
-private const val ACCENT_BLUE = 0xff459dff.toInt()
-private const val ACCENT_PURPLE = 0xff8b6dff.toInt()
-private const val DOT_GREEN = 0xff28c76f.toInt()
-private const val DOT_GRAY = 0xff63636e.toInt()
-private const val INPUT_BG = 0xff1f1f26.toInt()
-
 /**
  * Capability-categorized "模型" (Models) management screen:
  * 1. 实时音视频流 (ChatGPT Skydive / Gemini Live / OpenAI GPT-Live / 通义千问 Omni Live)
@@ -66,26 +52,14 @@ internal class ModelHubView(
 ) : LinearLayout(context) {
     private val content = LinearLayout(context).apply {
         orientation = VERTICAL
-        setPadding(context.dp(20), context.dp(4), context.dp(20), context.dp(28))
+        val side = context.dp(30)
+        setPadding(side, context.dp(4), side, context.dp(24))
     }
-    private val activeSummaryView = TextView(context).apply {
-        textSize = 14f
-        setTextColor(ACCENT_BLUE)
-        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-        setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
-        background = rounded(0xff142235.toInt(), context.dp(14), 0xff23456b.toInt())
+    private val activeSummaryView = context.joyrideLabel("", 15, ink, 500).apply {
+        setPadding(context.dp(16), context.dp(14), context.dp(16), context.dp(14))
+        background = context.panelSurface(18)
     }
-    private val continueButton = Button(context).apply {
-        text = "继续"
-        isAllCaps = false
-        textSize = 17f
-        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-        setTextColor(Color.BLACK)
-        minimumHeight = context.dp(56)
-        stateListAnimator = null
-        background = rounded(Color.WHITE, context.dp(100))
-        setOnClickListener { onDone() }
-    }
+    private val continueButton = context.joyridePill(context.getString(R.string.models_continue)) { onDone() }
     private val listContainer = LinearLayout(context).apply { orientation = VERTICAL }
 
     init {
@@ -93,37 +67,21 @@ internal class ModelHubView(
         setBackgroundColor(Color.BLACK)
 
         val header = FrameLayout(context).apply {
-            setPadding(context.dp(16), context.dp(8), context.dp(16), context.dp(8))
+            setPadding(context.dp(12), context.dp(4), context.dp(12), context.dp(4))
         }
-        val backBtn = ImageButton(context).apply {
-            setImageResource(R.drawable.back)
-            contentDescription = "返回"
-            background = rounded(CARD_BG, context.dp(22), CARD_STROKE)
-            setOnClickListener { onBack() }
-        }
-        val title = TextView(context).apply {
-            text = "模型"
-            textSize = 20f
-            setTextColor(TEXT_PRIMARY)
-            typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-            gravity = Gravity.CENTER
-        }
-        header.addView(backBtn, FrameLayout.LayoutParams(context.dp(44), context.dp(44), Gravity.START or Gravity.CENTER_VERTICAL))
+        val backBtn = context.joyrideBack(context.getString(R.string.models_back), onBack)
+        val title = context.joyrideTitle(context.getString(R.string.models_title))
+        header.addView(backBtn, FrameLayout.LayoutParams(context.dp(48), context.dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
         header.addView(title, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
         addView(header, MATCH_PARENT, WRAP_CONTENT)
 
-        val note = TextView(context).apply {
-            text = "按交互能力分组管理，所有凭据均在设备本地加密存储，可随时一键切换。"
-            textSize = 13f
-            setTextColor(TEXT_SECONDARY)
-            setLineSpacing(context.dp(3).toFloat(), 1f)
-        }
+        val note = context.joyrideLabel(context.getString(R.string.models_note))
         content.addView(note, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-            topMargin = context.dp(4)
-            bottomMargin = context.dp(14)
+            topMargin = context.dp(8)
+            bottomMargin = context.dp(16)
         })
         content.addView(activeSummaryView, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-            bottomMargin = context.dp(16)
+            bottomMargin = context.dp(20)
         })
         content.addView(listContainer, MATCH_PARENT, WRAP_CONTENT)
         if (onboarding) {
@@ -142,9 +100,9 @@ internal class ModelHubView(
     ) {
         val ready = state.hasAnyReadyEngine(chatSignedIn)
         activeSummaryView.text = if (ready) {
-            "当前生效：${state.activeSummary(chatSignedIn)}"
+            context.getString(R.string.models_active, state.activeSummary(chatSignedIn))
         } else {
-            "请按需选择下方实时音视频流、多模态视觉或高效文本模型进行登录/配置"
+            context.getString(R.string.models_pick_hint)
         }
         continueButton.isEnabled = ready
         continueButton.alpha = if (ready) 1f else 0.45f
@@ -157,16 +115,16 @@ internal class ModelHubView(
             sectionHeader(
                 ProviderCategory.REALTIME_STREAM.title,
                 ProviderCategory.REALTIME_STREAM.subtitle,
-                accentTag = "LIVE",
+                accentTag = context.getString(R.string.models_live_tag),
             )
         )
         val liveCard = cardContainer()
         val skydiveActive = chatSignedIn && state.isSkydiveActive()
         val chatSub = when {
-            chatSigningIn -> "正在浏览器登录 ChatGPT…"
-            chatSignedIn && skydiveActive -> "使用中 · WebRTC 官方订阅实时控屏"
-            chatSignedIn -> "已登录 · 点击切换或管理账号"
-            else -> "ChatGPT Pro 官方订阅 · WebRTC 实时音视频"
+            chatSigningIn -> context.getString(R.string.models_chatgpt_signing)
+            chatSignedIn && skydiveActive -> context.getString(R.string.models_chatgpt_active)
+            chatSignedIn -> context.getString(R.string.models_chatgpt_signed_in)
+            else -> context.getString(R.string.models_chatgpt_idle)
         }
         liveCard.addView(
             providerRow(
@@ -175,8 +133,10 @@ internal class ModelHubView(
                 subtitle = chatSub,
                 connected = chatSignedIn,
                 active = skydiveActive,
-                isLive = true,
-                actionPill = if (chatSignedIn) null else (if (chatSigningIn) "登录中" else "登录"),
+                actionPill = if (chatSignedIn) null else (
+                    if (chatSigningIn) context.getString(R.string.models_logging_in)
+                    else context.getString(R.string.models_login)
+                    ),
                 onRowClick = { if (chatSignedIn) onChatGptManage() else onChatGptLogin() },
                 onQuickSelect = if (chatSignedIn && !skydiveActive) ({
                     onActivateChannel(ModelHubState.SKYDIVE_CHANNEL_ID)
@@ -190,9 +150,9 @@ internal class ModelHubView(
             val configured = channel.isConfigured()
             val active = configured && !state.isSkydiveActive() && state.activeChannelId == channel.id
             val sub = if (configured) {
-                "${if (active) "使用中 · " else "已配置 · "}${channel.model}"
+                "${if (active) context.getString(R.string.models_in_use) else context.getString(R.string.models_configured)}${channel.model}"
             } else {
-                provider?.subtitle ?: "点击配置实时流 Key"
+                provider?.subtitle ?: context.getString(R.string.models_configured_live)
             }
             liveCard.addView(
                 providerRow(
@@ -201,8 +161,7 @@ internal class ModelHubView(
                     subtitle = sub,
                     connected = configured,
                     active = active,
-                    isLive = true,
-                    actionPill = if (configured) null else "配置",
+                    actionPill = if (configured) null else context.getString(R.string.models_configure),
                     onRowClick = { onOpenChannel(channel, provider) },
                     onQuickSelect = if (configured && !active) ({ onActivateChannel(channel.id) }) else null,
                 )
@@ -227,17 +186,20 @@ internal class ModelHubView(
             val active = configured && !state.isSkydiveActive() && state.activeChannelId == channel.id
             val isOpenRouter = provider == OfficialProvider.OPENROUTER
             val sub = when {
-                isOpenRouter && openRouterSigningIn -> "正在浏览器授权 OpenRouter…"
+                isOpenRouter && openRouterSigningIn -> context.getString(R.string.models_openrouter_signing)
                 configured -> {
-                    val mode = if (channel.sendScreenshot) "视觉" else "控件树"
-                    "${if (active) "使用中 · " else "已配置 · "}${channel.model} ($mode)"
+                    val mode = context.getString(
+                        if (channel.sendScreenshot) R.string.models_mode_vision else R.string.models_mode_tree
+                    )
+                    "${if (active) context.getString(R.string.models_in_use) else context.getString(R.string.models_configured)}${channel.model} ($mode)"
                 }
-                else -> provider?.subtitle ?: "点击配置 API Key"
+                else -> provider?.subtitle ?: context.getString(R.string.models_configured_key)
             }
             val pill = when {
                 configured -> null
-                isOpenRouter -> if (openRouterSigningIn) "登录中" else "登录"
-                else -> "配置"
+                isOpenRouter -> if (openRouterSigningIn) context.getString(R.string.models_logging_in)
+                else context.getString(R.string.models_login)
+                else -> context.getString(R.string.models_configure)
             }
             visionCard.addView(
                 providerRow(
@@ -246,7 +208,6 @@ internal class ModelHubView(
                     subtitle = sub,
                     connected = configured,
                     active = active,
-                    isLive = false,
                     actionPill = pill,
                     onRowClick = {
                         if (isOpenRouter && !configured) onOpenRouterLogin()
@@ -275,10 +236,12 @@ internal class ModelHubView(
             val configured = channel.isConfigured()
             val active = configured && !state.isSkydiveActive() && state.activeChannelId == channel.id
             val sub = if (configured) {
-                val mode = if (channel.sendScreenshot) "视觉" else "控件树"
-                "${if (active) "使用中 · " else "已配置 · "}${channel.model} ($mode)"
+                val mode = context.getString(
+                    if (channel.sendScreenshot) R.string.models_mode_vision else R.string.models_mode_tree
+                )
+                "${if (active) context.getString(R.string.models_in_use) else context.getString(R.string.models_configured)}${channel.model} ($mode)"
             } else {
-                provider?.subtitle ?: "点击填入 API Key"
+                provider?.subtitle ?: context.getString(R.string.models_fill_key)
             }
             textCard.addView(
                 providerRow(
@@ -287,8 +250,7 @@ internal class ModelHubView(
                     subtitle = sub,
                     connected = configured,
                     active = active,
-                    isLive = false,
-                    actionPill = if (configured) null else "配置",
+                    actionPill = if (configured) null else context.getString(R.string.models_configure),
                     onRowClick = { onOpenChannel(channel, provider) },
                     onQuickSelect = if (configured && !active) ({ onActivateChannel(channel.id) }) else null,
                 )
@@ -302,8 +264,8 @@ internal class ModelHubView(
         // ---- Section 4: 自定义渠道 ----
         listContainer.addView(
             sectionHeader(
-                "自定义渠道",
-                "支持 OpenAI / Anthropic / Gemini Live / Qwen Live / GPT-Live 兼容服务",
+                context.getString(R.string.models_custom_section),
+                context.getString(R.string.models_custom_section_detail),
             )
         )
         val customCard = cardContainer()
@@ -312,8 +274,14 @@ internal class ModelHubView(
             val configured = channel.isConfigured()
             val active = configured && !state.isSkydiveActive() && state.activeChannelId == channel.id
             val proto = channel.apiFormat.shortLabel
-            val mode = if (channel.isLiveStream()) "实时流" else if (channel.sendScreenshot) "视觉" else "控件树"
-            val sub = "${if (active) "使用中 · " else ""}$proto · ${channel.model} ($mode)"
+            val mode = context.getString(
+                when {
+                    channel.isLiveStream() -> R.string.models_mode_live
+                    channel.sendScreenshot -> R.string.models_mode_vision
+                    else -> R.string.models_mode_tree
+                }
+            )
+            val sub = "${if (active) context.getString(R.string.models_in_use) else ""}$proto · ${channel.model} ($mode)"
             customCard.addView(
                 providerRow(
                     badge = channel.badge,
@@ -321,7 +289,6 @@ internal class ModelHubView(
                     subtitle = sub,
                     connected = configured,
                     active = active,
-                    isLive = channel.isLiveStream(),
                     actionPill = null,
                     onRowClick = { onOpenChannel(channel, null) },
                     onQuickSelect = if (configured && !active) ({ onActivateChannel(channel.id) }) else null,
@@ -341,37 +308,25 @@ internal class ModelHubView(
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            topRow.addView(TextView(context).apply {
-                text = title
-                textSize = 15f
-                setTextColor(TEXT_PRIMARY)
-                typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-            })
+            topRow.addView(context.joyrideLabel(title, 15, ink, 600, Gravity.START))
             if (accentTag != null) {
-                topRow.addView(TextView(context).apply {
-                    text = accentTag
-                    textSize = 10f
-                    typeface = Typeface.create(Typeface.DEFAULT, 700, false)
-                    setTextColor(Color.WHITE)
-                    setPadding(context.dp(7), context.dp(2), context.dp(7), context.dp(2))
-                    background = rounded(ACCENT_PURPLE, context.dp(6))
-                }, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = context.dp(8) })
+                topRow.addView(context.joyrideCompactPill(accentTag, primary = true), LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                    marginStart = context.dp(8)
+                })
             }
             addView(topRow, MATCH_PARENT, WRAP_CONTENT)
-            addView(TextView(context).apply {
-                text = subtitle
-                textSize = 12f
-                setTextColor(TEXT_HINT)
-            }, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(2) })
+            addView(context.joyrideLabel(subtitle, 13, muted, 500, Gravity.START), LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                topMargin = context.dp(2)
+            })
         }
 
     private fun cardContainer() = LinearLayout(context).apply {
         orientation = VERTICAL
-        background = rounded(CARD_BG, context.dp(18), CARD_STROKE)
+        background = context.panelSurface(18)
     }
 
     private fun divider() = View(context).apply {
-        setBackgroundColor(DIVIDER_COLOR)
+        setBackgroundColor(0x14FFFFFF)
         layoutParams = LayoutParams(MATCH_PARENT, maxOf(1, context.dp(1))).apply {
             marginStart = context.dp(64)
             marginEnd = context.dp(16)
@@ -384,12 +339,10 @@ internal class ModelHubView(
         subtitle: String,
         connected: Boolean,
         active: Boolean,
-        isLive: Boolean,
         actionPill: String?,
         onRowClick: () -> Unit,
         onQuickSelect: (() -> Unit)?,
     ): LinearLayout {
-        val activeColor = if (isLive) ACCENT_PURPLE else ACCENT_BLUE
         return LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -400,10 +353,11 @@ internal class ModelHubView(
             val avatar = TextView(context).apply {
                 text = badge
                 textSize = 16f
+                includeFontPadding = false
                 typeface = Typeface.create(Typeface.DEFAULT, 700, false)
-                setTextColor(if (active) Color.WHITE else TEXT_PRIMARY)
+                setTextColor(if (active) Color.BLACK else ink)
                 gravity = Gravity.CENTER
-                background = rounded(if (active) activeColor else BADGE_BG, context.dp(20))
+                background = roundedFill(if (active) Color.WHITE else secondaryFill, context.dp(20))
             }
             addView(avatar, LayoutParams(context.dp(40), context.dp(40)))
 
@@ -411,56 +365,29 @@ internal class ModelHubView(
                 orientation = VERTICAL
                 setPadding(context.dp(14), 0, context.dp(10), 0)
             }
-            labels.addView(TextView(context).apply {
-                text = title
-                textSize = 16f
-                typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-                setTextColor(TEXT_PRIMARY)
+            labels.addView(context.joyrideLabel(title, 16, ink, 600, Gravity.START).apply {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             })
-            labels.addView(TextView(context).apply {
-                text = subtitle
-                textSize = 12.5f
-                setTextColor(if (active) activeColor else TEXT_SECONDARY)
+            labels.addView(context.joyrideLabel(subtitle, 13, if (active) link else muted, 500, Gravity.START).apply {
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
             }, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(2) })
             addView(labels, LayoutParams(0, WRAP_CONTENT, 1f))
 
             if (actionPill != null) {
-                val pill = TextView(context).apply {
-                    text = actionPill
-                    textSize = 13f
-                    typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-                    setTextColor(TEXT_PRIMARY)
-                    setPadding(context.dp(14), context.dp(7), context.dp(14), context.dp(7))
-                    background = rounded(0xff2b2b36.toInt(), context.dp(100))
-                    setOnClickListener { onRowClick() }
-                }
-                addView(pill, WRAP_CONTENT, WRAP_CONTENT)
+                addView(context.joyrideCompactPill(actionPill, primary = false, tap = onRowClick), WRAP_CONTENT, WRAP_CONTENT)
             } else {
                 if (onQuickSelect != null) {
-                    val useBtn = TextView(context).apply {
-                        text = "启用"
-                        textSize = 12f
-                        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-                        setTextColor(ACCENT_BLUE)
-                        setPadding(context.dp(10), context.dp(5), context.dp(10), context.dp(5))
-                        background = rounded(0xff142235.toInt(), context.dp(100), 0xff254973.toInt())
-                        setOnClickListener { onQuickSelect() }
-                    }
-                    addView(useBtn, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = context.dp(10) })
+                    addView(
+                        context.joyrideCompactPill(context.getString(R.string.models_enable), primary = false, tap = onQuickSelect),
+                        LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = context.dp(10) },
+                    )
                 }
-                val dot = View(context).apply {
-                    background = rounded(if (connected) DOT_GREEN else DOT_GRAY, context.dp(4))
-                }
-                addView(dot, LayoutParams(context.dp(8), context.dp(8)).apply { marginEnd = context.dp(10) })
-
                 val chevron = TextView(context).apply {
                     text = "›"
                     textSize = 20f
-                    setTextColor(TEXT_HINT)
+                    setTextColor(if (connected) muted else placeholder)
                 }
                 addView(chevron, WRAP_CONTENT, WRAP_CONTENT)
             }
@@ -478,7 +405,7 @@ internal class ModelHubView(
             val plus = TextView(context).apply {
                 text = "+"
                 textSize = 24f
-                setTextColor(ACCENT_BLUE)
+                setTextColor(ink)
                 gravity = Gravity.CENTER
             }
             addView(plus, LayoutParams(context.dp(40), context.dp(40)))
@@ -487,18 +414,13 @@ internal class ModelHubView(
                 orientation = VERTICAL
                 setPadding(context.dp(14), 0, context.dp(8), 0)
             }
-            labels.addView(TextView(context).apply {
-                text = "添加渠道"
-                textSize = 16f
-                typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-                setTextColor(TEXT_PRIMARY)
-            })
-            labels.addView(TextView(context).apply {
-                text = "添加任意兼容接口、中转网关、硅基流动或本地 Ollama"
-                textSize = 13f
-                setTextColor(TEXT_SECONDARY)
-                maxLines = 2
-            }, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(2) })
+            labels.addView(context.joyrideLabel(context.getString(R.string.models_add_channel), 16, ink, 600, Gravity.START))
+            labels.addView(
+                context.joyrideLabel(context.getString(R.string.models_add_channel_detail), 13, muted, 500, Gravity.START).apply {
+                    maxLines = 2
+                },
+                LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(2) },
+            )
             addView(labels, LayoutParams(0, WRAP_CONTENT, 1f))
         }
     }
@@ -524,34 +446,20 @@ internal object ChannelEditorDialog {
         }
         scroll.addView(root)
 
-        fun fieldLabel(text: String) = TextView(context).apply {
-            this.text = text
-            textSize = 13f
-            setTextColor(TEXT_SECONDARY)
+        fun fieldLabel(text: String) = context.joyrideLabel(text, 13, muted, 500, Gravity.START).apply {
             setPadding(0, context.dp(10), 0, context.dp(4))
         }
 
-        fun styledInput(initialText: String, hintText: String, password: Boolean = false) = EditText(context).apply {
-            setText(initialText)
-            hint = hintText
-            setTextColor(TEXT_PRIMARY)
-            setHintTextColor(TEXT_HINT)
-            textSize = 15f
-            isSingleLine = true
-            setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
-            background = rounded(INPUT_BG, context.dp(10), CARD_STROKE)
-            if (password) {
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            }
-        }
+        fun styledInput(initialText: String, hintText: String, password: Boolean = false) =
+            context.joyrideField(initialText, hintText, password)
 
-        val nameInput = styledInput(initial.name, "例如：硅基流动 / 个人中转 / 本地 Ollama")
+        val nameInput = styledInput(initial.name, context.getString(R.string.editor_channel_name_hint))
         val urlInput = styledInput(initial.baseUrl, "https://api.deepseek.com/v1")
         val keyInput = styledInput(initial.apiKey, "sk-... / AIza...", password = true)
-        val modelInput = styledInput(initial.model, "点击下方按钮从 API 自动获取，或手动填写")
+        val modelInput = styledInput(initial.model, context.getString(R.string.editor_model_hint))
         val backendModelInput = styledInput(
             initial.backendModel.ifBlank { ModelChannel.DEFAULT_LIVE_BACKEND_MODEL },
-            "例如：gpt-4.1-mini / gpt-6-luna",
+            context.getString(R.string.editor_backend_hint),
         )
         val stepsInput = styledInput(initial.maxSteps.toString(), "25").apply {
             inputType = InputType.TYPE_CLASS_NUMBER
@@ -560,23 +468,19 @@ internal object ChannelEditorDialog {
         var selectedFormat = initial.apiFormat
         val visionSwitch = Switch(context).apply {
             textSize = 14f
-            setTextColor(TEXT_PRIMARY)
+            setTextColor(ink)
             isChecked = initial.sendScreenshot
         }
 
         val backendSection = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val stepsSection = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val formatButtons = LinkedHashMap<ApiFormat, Button>()
+        val formatButtons = LinkedHashMap<ApiFormat, TextView>()
 
         fun refreshFormatUi() {
-            for ((fmt, btn) in formatButtons) {
+            for ((fmt, chip) in formatButtons) {
                 val active = fmt == selectedFormat
-                btn.setTextColor(if (active) Color.WHITE else TEXT_SECONDARY)
-                btn.background = rounded(
-                    if (active) (if (fmt.isLiveStream()) ACCENT_PURPLE else ACCENT_BLUE) else INPUT_BG,
-                    context.dp(10),
-                    if (active) (if (fmt.isLiveStream()) ACCENT_PURPLE else ACCENT_BLUE) else CARD_STROKE,
-                )
+                chip.setTextColor(if (active) Color.BLACK else ink)
+                chip.background = roundedFill(if (active) Color.WHITE else secondaryFill, context.dp(100))
             }
             backendSection.visibility = if (selectedFormat == ApiFormat.OPENAI_LIVE) View.VISIBLE else View.GONE
             stepsSection.visibility = if (selectedFormat.isLiveStream()) View.GONE else View.VISIBLE
@@ -586,11 +490,11 @@ internal object ChannelEditorDialog {
                 }
                 ApiFormat.GEMINI_LIVE, ApiFormat.QWEN_LIVE -> {
                     visionSwitch.visibility = View.VISIBLE
-                    visionSwitch.text = "推送实时屏幕画面（约 1 FPS 视频帧）"
+                    visionSwitch.text = context.getString(R.string.editor_push_frames)
                 }
                 else -> {
                     visionSwitch.visibility = View.VISIBLE
-                    visionSwitch.text = "发送屏幕截图（视觉模型开启，纯文本关闭）"
+                    visionSwitch.text = context.getString(R.string.editor_send_screenshot)
                 }
             }
         }
@@ -598,42 +502,31 @@ internal object ChannelEditorDialog {
         lateinit var dialogRef: AlertDialog
 
         if (provider?.supportsBrowserOAuth == true && onBrowserOAuth != null) {
-            val oauthBtn = Button(context).apply {
-                text = if (initial.apiKey.isNotBlank()) "重新通过浏览器一键登录 ${provider.title}" else "浏览器一键登录 ${provider.title}（自动填 Key）"
-                isAllCaps = false
-                textSize = 14f
-                typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-                stateListAnimator = null
-                setTextColor(Color.WHITE)
-                background = rounded(ACCENT_BLUE, context.dp(12))
-                setOnClickListener {
-                    dialogRef.dismiss()
-                    onBrowserOAuth()
-                }
+            val oauthBtn = context.joyridePill(
+                context.getString(
+                    if (initial.apiKey.isNotBlank()) R.string.editor_oauth_again else R.string.editor_oauth,
+                    provider.title,
+                )
+            ) {
+                dialogRef.dismiss()
+                onBrowserOAuth()
             }
-            root.addView(oauthBtn, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(46)).apply {
+            root.addView(oauthBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
                 bottomMargin = context.dp(8)
             })
         }
 
         if (provider != null && provider.endpointPresets.isNotEmpty()) {
-            root.addView(fieldLabel("套餐 / 区域节点（一键切换地址）"))
+            root.addView(fieldLabel(context.getString(R.string.editor_presets)))
             val row = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
             val strip = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             for (ep in provider.endpointPresets) {
-                val chip = TextView(context).apply {
-                    text = ep.label
-                    textSize = 12f
-                    setTextColor(ACCENT_BLUE)
-                    setPadding(context.dp(12), context.dp(7), context.dp(12), context.dp(7))
-                    background = rounded(0xff142235.toInt(), context.dp(100), 0xff254973.toInt())
-                    setOnClickListener {
-                        urlInput.setText(ep.baseUrl)
-                        modelInput.setText(ep.suggestedModel)
-                        selectedFormat = ep.apiFormat
-                        if (ep.backendModel.isNotBlank()) backendModelInput.setText(ep.backendModel)
-                        refreshFormatUi()
-                    }
+                val chip = context.joyrideChip(ep.label) {
+                    urlInput.setText(ep.baseUrl)
+                    modelInput.setText(ep.suggestedModel)
+                    selectedFormat = ep.apiFormat
+                    if (ep.backendModel.isNotBlank()) backendModelInput.setText(ep.backendModel)
+                    refreshFormatUi()
                 }
                 strip.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
                     marginEnd = context.dp(8)
@@ -645,35 +538,28 @@ internal object ChannelEditorDialog {
 
         // Quick templates for custom channels
         if (!initial.official) {
-            root.addView(fieldLabel("快捷模板（一键填充）"))
+            root.addView(fieldLabel(context.getString(R.string.editor_templates)))
             data class CustomTpl(val label: String, val url: String, val model: String, val fmt: ApiFormat, val vision: Boolean)
             val templates = listOf(
-                CustomTpl("硅基流动", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3", ApiFormat.OPENAI, false),
-                CustomTpl("豆包 Coding Plan", "https://ark.cn-beijing.volces.com/api/coding/v3", "ark-code-latest", ApiFormat.OPENAI, true),
-                CustomTpl("腾讯 TokenHub", "https://tokenhub.tencentmaas.com/v1", "deepseek-v3", ApiFormat.OPENAI, false),
-                CustomTpl("Gemini Live", "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent", "gemini-live-1", ApiFormat.GEMINI_LIVE, true),
-                CustomTpl("Qwen Omni Live", "wss://dashscope.aliyuncs.com/api-ws/v1/realtime", "qwen3.5-omni-plus-realtime", ApiFormat.QWEN_LIVE, true),
-                CustomTpl("本地 Ollama", "http://127.0.0.1:11434/v1", "qwen2.5vl:7b", ApiFormat.OPENAI, true),
+                CustomTpl(context.getString(R.string.editor_tpl_siliconflow), "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3", ApiFormat.OPENAI, false),
+                CustomTpl(context.getString(R.string.editor_tpl_doubao), "https://ark.cn-beijing.volces.com/api/coding/v3", "ark-code-latest", ApiFormat.OPENAI, true),
+                CustomTpl(context.getString(R.string.editor_tpl_tokenhub), "https://tokenhub.tencentmaas.com/v1", "deepseek-v3", ApiFormat.OPENAI, false),
+                CustomTpl(context.getString(R.string.editor_tpl_gemini_live), "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent", "gemini-live-1", ApiFormat.GEMINI_LIVE, true),
+                CustomTpl(context.getString(R.string.editor_tpl_qwen_live), "wss://dashscope.aliyuncs.com/api-ws/v1/realtime", "qwen3.5-omni-plus-realtime", ApiFormat.QWEN_LIVE, true),
+                CustomTpl(context.getString(R.string.editor_tpl_ollama), "http://127.0.0.1:11434/v1", "qwen2.5vl:7b", ApiFormat.OPENAI, true),
             )
             val row = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
             val strip = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             for (tpl in templates) {
-                val chip = TextView(context).apply {
-                    text = tpl.label
-                    textSize = 12f
-                    setTextColor(TEXT_PRIMARY)
-                    setPadding(context.dp(12), context.dp(7), context.dp(12), context.dp(7))
-                    background = rounded(BADGE_BG, context.dp(100), CARD_STROKE)
-                    setOnClickListener {
-                        if (nameInput.text.isNullOrBlank() || nameInput.text.toString() == "自定义渠道") {
-                            nameInput.setText(tpl.label)
-                        }
-                        urlInput.setText(tpl.url)
-                        modelInput.setText(tpl.model)
-                        visionSwitch.isChecked = tpl.vision
-                        selectedFormat = tpl.fmt
-                        refreshFormatUi()
+                val chip = context.joyrideChip(tpl.label) {
+                    if (nameInput.text.isNullOrBlank() || nameInput.text.toString() == "自定义渠道") {
+                        nameInput.setText(tpl.label)
                     }
+                    urlInput.setText(tpl.url)
+                    modelInput.setText(tpl.model)
+                    visionSwitch.isChecked = tpl.vision
+                    selectedFormat = tpl.fmt
+                    refreshFormatUi()
                 }
                 strip.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
                     marginEnd = context.dp(8)
@@ -682,36 +568,27 @@ internal object ChannelEditorDialog {
             row.addView(strip)
             root.addView(row, MATCH_PARENT, WRAP_CONTENT)
 
-            root.addView(fieldLabel("渠道名称"))
+            root.addView(fieldLabel(context.getString(R.string.editor_channel_name)))
             root.addView(nameInput, MATCH_PARENT, WRAP_CONTENT)
         }
 
-        root.addView(fieldLabel("接口协议"))
+        root.addView(fieldLabel(context.getString(R.string.editor_protocol)))
         val fmtScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
         val fmtStrip = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         for (fmt in ApiFormat.entries) {
-            val btn = Button(context).apply {
-                text = fmt.shortLabel
-                isAllCaps = false
-                textSize = 12.5f
-                stateListAnimator = null
-                setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
-                minimumWidth = 0
-                minWidth = 0
-                setOnClickListener {
-                    selectedFormat = fmt
-                    refreshFormatUi()
-                }
+            val chip = context.joyrideChip(fmt.shortLabel) {
+                selectedFormat = fmt
+                refreshFormatUi()
             }
-            formatButtons[fmt] = btn
-            fmtStrip.addView(btn, LinearLayout.LayoutParams(WRAP_CONTENT, context.dp(36)).apply {
+            formatButtons[fmt] = chip
+            fmtStrip.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
                 marginEnd = context.dp(8)
             })
         }
         fmtScroll.addView(fmtStrip)
         root.addView(fmtScroll, MATCH_PARENT, WRAP_CONTENT)
 
-        root.addView(fieldLabel("接口地址 (Base URL / WebSocket URL)"))
+        root.addView(fieldLabel(context.getString(R.string.editor_base_url)))
         root.addView(urlInput, MATCH_PARENT, WRAP_CONTENT)
 
         val keyHeader = LinearLayout(context).apply {
@@ -719,15 +596,8 @@ internal object ChannelEditorDialog {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, context.dp(10), 0, context.dp(4))
         }
-        keyHeader.addView(TextView(context).apply {
-            text = "API Key"
-            textSize = 13f
-            setTextColor(TEXT_SECONDARY)
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        keyHeader.addView(TextView(context).apply {
-            text = "粘贴"
-            textSize = 13f
-            setTextColor(ACCENT_BLUE)
+        keyHeader.addView(context.joyrideLabel(context.getString(R.string.editor_api_key), 13, muted, 500, Gravity.START), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        keyHeader.addView(context.joyrideLabel(context.getString(R.string.editor_paste), 13, link, 600, Gravity.START).apply {
             setPadding(context.dp(8), 0, context.dp(12), 0)
             setOnClickListener {
                 val cm = context.getSystemService(ClipboardManager::class.java)
@@ -736,15 +606,12 @@ internal object ChannelEditorDialog {
                     keyInput.setText(clip)
                     keyInput.setSelection(clip.length)
                 } else {
-                    Toast.makeText(context, "剪贴板为空", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.editor_clipboard_empty), Toast.LENGTH_SHORT).show()
                 }
             }
         })
         if (provider != null && provider.consoleUrl.isNotEmpty()) {
-            keyHeader.addView(TextView(context).apply {
-                text = "去官网获取 Key ›"
-                textSize = 13f
-                setTextColor(ACCENT_BLUE)
+            keyHeader.addView(context.joyrideLabel(context.getString(R.string.editor_get_key), 13, link, 600, Gravity.START).apply {
                 setOnClickListener { onOpenUrl(Uri.parse(provider.consoleUrl)) }
             })
         }
@@ -752,10 +619,7 @@ internal object ChannelEditorDialog {
         root.addView(keyInput, MATCH_PARENT, WRAP_CONTENT)
 
         var keyVisible = false
-        val toggleKey = TextView(context).apply {
-            text = "显示 API Key"
-            textSize = 12f
-            setTextColor(TEXT_SECONDARY)
+        val toggleKey = context.joyrideLabel(context.getString(R.string.editor_show_key), 13, muted, 500, Gravity.START).apply {
             setPadding(context.dp(2), context.dp(6), 0, 0)
             setOnClickListener {
                 keyVisible = !keyVisible
@@ -765,31 +629,21 @@ internal object ChannelEditorDialog {
                     InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 }
                 keyInput.setSelection(keyInput.text.length)
-                text = if (keyVisible) "隐藏 API Key" else "显示 API Key"
+                text = context.getString(if (keyVisible) R.string.editor_hide_key else R.string.editor_show_key)
             }
         }
         root.addView(toggleKey)
 
-        // ---- Model Name + Real, Prominent "从 API 获取模型列表" Button + Loaded Model Chips ----
-        root.addView(fieldLabel("模型名称 (Model)"))
+        // ---- Model Name + Real, Prominent "从接口获取模型列表" Button + Loaded Model Chips ----
+        root.addView(fieldLabel(context.getString(R.string.editor_model)))
         root.addView(modelInput, MATCH_PARENT, WRAP_CONTENT)
 
-        val fetchModelsBtn = Button(context).apply {
-            text = "⟳  从 API 获取模型列表"
-            isAllCaps = false
-            textSize = 14f
-            typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-            stateListAnimator = null
-            setTextColor(ACCENT_BLUE)
-            background = rounded(0xff142235.toInt(), context.dp(10), 0xff2b598a.toInt())
-        }
-        root.addView(fetchModelsBtn, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(42)).apply {
+        val fetchModelsBtn = context.joyridePill(context.getString(R.string.editor_fetch_models), primary = false) {}
+        root.addView(fetchModelsBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             topMargin = context.dp(8)
         })
 
-        val fetchedStatusView = TextView(context).apply {
-            textSize = 12.5f
-            setTextColor(TEXT_SECONDARY)
+        val fetchedStatusView = context.joyrideLabel("", 13, muted, 500, Gravity.START).apply {
             visibility = View.GONE
             setPadding(context.dp(2), context.dp(6), context.dp(2), context.dp(2))
         }
@@ -806,20 +660,13 @@ internal object ChannelEditorDialog {
         })
 
         if (provider != null && provider.suggestedModels.isNotEmpty()) {
-            root.addView(fieldLabel("常用推荐模型（也可点选）"))
+            root.addView(fieldLabel(context.getString(R.string.editor_suggested_models)))
             val row = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
             val strip = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             for (suggested in provider.suggestedModels) {
-                val chip = TextView(context).apply {
-                    text = suggested
-                    textSize = 12f
-                    setTextColor(TEXT_PRIMARY)
-                    setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
-                    background = rounded(BADGE_BG, context.dp(100), CARD_STROKE)
-                    setOnClickListener {
-                        modelInput.setText(suggested)
-                        modelInput.setSelection(suggested.length)
-                    }
+                val chip = context.joyrideChip(suggested) {
+                    modelInput.setText(suggested)
+                    modelInput.setSelection(suggested.length)
                 }
                 strip.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
                     marginEnd = context.dp(8)
@@ -830,19 +677,12 @@ internal object ChannelEditorDialog {
         }
 
         // OpenAI GPT-Live backend delegation model selector
-        backendSection.addView(fieldLabel("后端工具推理模型 (GPT-Live Delegation Model)"))
+        backendSection.addView(fieldLabel(context.getString(R.string.editor_backend_model)))
         backendSection.addView(backendModelInput, MATCH_PARENT, WRAP_CONTENT)
         val backendChipScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
         val backendChipStrip = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         for (bm in listOf("gpt-4.1-mini", "gpt-6-luna", "gpt-4o-mini", "gpt-4.1")) {
-            val chip = TextView(context).apply {
-                text = bm
-                textSize = 12f
-                setTextColor(TEXT_PRIMARY)
-                setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
-                background = rounded(BADGE_BG, context.dp(100), CARD_STROKE)
-                setOnClickListener { backendModelInput.setText(bm) }
-            }
+            val chip = context.joyrideChip(bm) { backendModelInput.setText(bm) }
             backendChipStrip.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
                 marginEnd = context.dp(8)
             })
@@ -857,25 +697,16 @@ internal object ChannelEditorDialog {
             topMargin = context.dp(14)
         })
 
-        stepsSection.addView(fieldLabel("单次任务最大步数 (5-60)"))
+        stepsSection.addView(fieldLabel(context.getString(R.string.editor_max_steps)))
         stepsSection.addView(stepsInput, MATCH_PARENT, WRAP_CONTENT)
         root.addView(stepsSection, MATCH_PARENT, WRAP_CONTENT)
 
-        val testResultView = TextView(context).apply {
-            textSize = 13f
-            setTextColor(TEXT_SECONDARY)
+        val testResultView = context.joyrideLabel("", 13, muted, 500, Gravity.START).apply {
             visibility = View.GONE
             setPadding(0, context.dp(10), 0, 0)
         }
-        val testButton = Button(context).apply {
-            text = "测试连接"
-            isAllCaps = false
-            textSize = 14f
-            stateListAnimator = null
-            setTextColor(TEXT_PRIMARY)
-            background = rounded(BADGE_BG, context.dp(10), CARD_STROKE)
-        }
-        root.addView(testButton, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(44)).apply {
+        val testButton = context.joyridePill(context.getString(R.string.editor_test), primary = false) {}
+        root.addView(testButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             topMargin = context.dp(14)
         })
         root.addView(testResultView, MATCH_PARENT, WRAP_CONTENT)
@@ -903,7 +734,7 @@ internal object ChannelEditorDialog {
                 orientation = LinearLayout.VERTICAL
                 setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(8))
             }
-            val search = styledInput("", "输入关键词筛选模型…")
+            val search = styledInput("", context.getString(R.string.editor_filter_models))
             val filtered = ArrayList(allModels)
             val adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, filtered)
             val listView = ListView(context).apply {
@@ -926,9 +757,9 @@ internal object ChannelEditorDialog {
                 topMargin = context.dp(10)
             })
             val picker = AlertDialog.Builder(context)
-                .setTitle("从 API 选择模型（共 ${allModels.size} 个）")
+                .setTitle(context.getString(R.string.editor_pick_model_title, allModels.size))
                 .setView(box)
-                .setNegativeButton("关闭", null)
+                .setNegativeButton(context.getString(R.string.editor_close), null)
                 .create()
             listView.setOnItemClickListener { _, _, position, _ ->
                 val picked = filtered.getOrNull(position) ?: return@setOnItemClickListener
@@ -944,32 +775,19 @@ internal object ChannelEditorDialog {
         fun renderLoadedStrip(models: List<String>, latencyMs: Long) {
             loadedModels = models
             fetchedStatusView.visibility = View.VISIBLE
-            fetchedStatusView.setTextColor(DOT_GREEN)
-            fetchedStatusView.text = "✓ 已从 API 加载 ${models.size} 个模型 ($latencyMs ms)，点下方标签或查看全部："
+            fetchedStatusView.setTextColor(success)
+            fetchedStatusView.text = context.getString(R.string.editor_models_loaded, models.size, latencyMs)
             fetchedStrip.removeAllViews()
-            val allChip = TextView(context).apply {
-                text = "搜索全部 (${models.size}) ›"
-                textSize = 12f
-                typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-                setTextColor(Color.WHITE)
-                setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
-                background = rounded(ACCENT_BLUE, context.dp(100))
-                setOnClickListener { showModelPicker(loadedModels) }
+            val allChip = context.joyrideChip(context.getString(R.string.editor_search_models, models.size), selected = true) {
+                showModelPicker(loadedModels)
             }
             fetchedStrip.addView(allChip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
                 marginEnd = context.dp(8)
             })
             for (m in models.take(15)) {
-                val chip = TextView(context).apply {
-                    text = m
-                    textSize = 12f
-                    setTextColor(DOT_GREEN)
-                    setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
-                    background = rounded(0xff13291d.toInt(), context.dp(100), 0xff22593b.toInt())
-                    setOnClickListener {
-                        modelInput.setText(m)
-                        modelInput.setSelection(m.length)
-                    }
+                val chip = context.joyrideChip(m) {
+                    modelInput.setText(m)
+                    modelInput.setSelection(m.length)
                 }
                 fetchedStrip.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
                     marginEnd = context.dp(8)
@@ -982,34 +800,34 @@ internal object ChannelEditorDialog {
             val candidate = buildChannel()
             if (candidate.apiKey.trim().isEmpty() && !candidate.isLocalHost()) {
                 fetchedStatusView.visibility = View.VISIBLE
-                fetchedStatusView.setTextColor(0xffff6b6b.toInt())
-                fetchedStatusView.text = "请先在上方填写 API Key，再点击从 API 获取模型列表"
+                fetchedStatusView.setTextColor(danger)
+                fetchedStatusView.text = context.getString(R.string.editor_need_key)
                 return@setOnClickListener
             }
             val modelsUrl = candidate.modelsUrl()
             if (modelsUrl.isEmpty()) {
                 fetchedStatusView.visibility = View.VISIBLE
-                fetchedStatusView.setTextColor(0xffff6b6b.toInt())
-                fetchedStatusView.text = "请先填写有效的接口地址"
+                fetchedStatusView.setTextColor(danger)
+                fetchedStatusView.text = context.getString(R.string.editor_need_url)
                 return@setOnClickListener
             }
             fetchModelsBtn.isEnabled = false
-            fetchModelsBtn.text = "正在从 API 拉取模型列表…"
+            fetchModelsBtn.text = context.getString(R.string.editor_fetching_models)
             fetchedStatusView.visibility = View.VISIBLE
-            fetchedStatusView.setTextColor(TEXT_SECONDARY)
-            fetchedStatusView.text = "请求：$modelsUrl"
+            fetchedStatusView.setTextColor(muted)
+            fetchedStatusView.text = context.getString(R.string.editor_requesting, modelsUrl)
             scope.launch {
                 val res = withContext(Dispatchers.IO) { LlmAgentClient(candidate).use { it.fetchModels() } }
                 fetchModelsBtn.isEnabled = true
-                fetchModelsBtn.text = "⟳  重新从 API 获取模型列表"
+                fetchModelsBtn.text = context.getString(R.string.editor_refetch_models)
                 when (res) {
                     is ModelListResult.Success -> {
                         renderLoadedStrip(res.models, res.latencyMs)
                         showModelPicker(res.models)
                     }
                     is ModelListResult.Failure -> {
-                        fetchedStatusView.setTextColor(0xffff6b6b.toInt())
-                        fetchedStatusView.text = "获取失败：${res.message}"
+                        fetchedStatusView.setTextColor(danger)
+                        fetchedStatusView.text = context.getString(R.string.editor_models_failed, res.message)
                     }
                 }
             }
@@ -1020,37 +838,40 @@ internal object ChannelEditorDialog {
             val invalid = candidate.validate()
             if (invalid != null) {
                 testResultView.visibility = View.VISIBLE
-                testResultView.setTextColor(0xffff6b6b.toInt())
+                testResultView.setTextColor(danger)
                 testResultView.text = invalid
                 return@setOnClickListener
             }
             testButton.isEnabled = false
             testResultView.visibility = View.VISIBLE
-            testResultView.setTextColor(TEXT_SECONDARY)
-            testResultView.text = "正在测试 ${candidate.endpointUrl()} …"
+            testResultView.setTextColor(muted)
+            testResultView.text = context.getString(R.string.editor_testing, candidate.endpointUrl())
             scope.launch {
                 val res = withContext(Dispatchers.IO) { LlmAgentClient(candidate).use { it.testConnection() } }
                 testButton.isEnabled = true
                 when (res) {
                     is ConnectionTestResult.Success -> {
-                        testResultView.setTextColor(DOT_GREEN)
-                        testResultView.text = "连接成功 (${res.latencyMs} ms)：${res.reply}"
+                        testResultView.setTextColor(success)
+                        testResultView.text = context.getString(R.string.editor_test_ok, res.latencyMs, res.reply)
                     }
                     is ConnectionTestResult.Failure -> {
-                        testResultView.setTextColor(0xffff6b6b.toInt())
-                        testResultView.text = "连接失败：${res.message}"
+                        testResultView.setTextColor(danger)
+                        testResultView.text = context.getString(R.string.editor_test_fail, res.message)
                     }
                 }
             }
         }
 
         val builder = AlertDialog.Builder(context)
-            .setTitle(if (isNewCustom) "添加自定义渠道" else "${initial.name} 配置")
+            .setTitle(
+                if (isNewCustom) context.getString(R.string.editor_add_title)
+                else context.getString(R.string.editor_config_title, initial.name)
+            )
             .setView(scroll)
-            .setPositiveButton("保存并启用", null)
-            .setNegativeButton("取消", null)
+            .setPositiveButton(context.getString(R.string.editor_save), null)
+            .setNegativeButton(context.getString(R.string.editor_cancel), null)
         if (!initial.official && !isNewCustom && onDelete != null) {
-            builder.setNeutralButton("删除渠道") { _, _ -> onDelete() }
+            builder.setNeutralButton(context.getString(R.string.editor_delete)) { _, _ -> onDelete() }
         }
         val dialog = builder.create()
         dialogRef = dialog
@@ -1061,7 +882,7 @@ internal object ChannelEditorDialog {
                 val err = candidate.validate()
                 if (err != null) {
                     testResultView.visibility = View.VISIBLE
-                    testResultView.setTextColor(0xffff6b6b.toInt())
+                    testResultView.setTextColor(danger)
                     testResultView.text = err
                 } else {
                     onSave(candidate)
@@ -1073,10 +894,3 @@ internal object ChannelEditorDialog {
         return dialog
     }
 }
-
-private fun rounded(fill: Int, radiusPx: Int, strokeColor: Int? = null): GradientDrawable =
-    GradientDrawable().apply {
-        cornerRadius = radiusPx.toFloat()
-        setColor(fill)
-        if (strokeColor != null) setStroke(1, strokeColor)
-    }
